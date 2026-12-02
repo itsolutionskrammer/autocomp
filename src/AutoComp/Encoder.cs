@@ -140,8 +140,9 @@ public static partial class Encoder
         if (inSize < s.MinSizeMb * 1024 * 1024) { job.Finish(JobState.Skipped, "Übersprungen: kleiner als Mindestgröße"); return; }
 
         var tag = p.ParsedTag();
-        if (tag is { } t && await ReadTag(s, input, t.Key) == t.Value)
+        if (tag is { } t && await HasTag(s, input, t))
         {
+            KnownFiles.Remember(input, t);
             job.Finish(JobState.Skipped, "Übersprungen: bereits komprimiert (Tag vorhanden)");
             return;
         }
@@ -207,6 +208,7 @@ public static partial class Encoder
             // also gleiches Laufwerk: der Austausch ist atomar, es gibt keinen Moment ohne Datei.
             File.Move(result, final, overwrite: true);
             Log.Info(Log.Encoder, (replacesInput ? "Original überschrieben: " : overwrites ? "Vorhandene Datei überschrieben: " : "Gespeichert als ") + final, input);
+            if (tag is { } produced) KnownFiles.Remember(final, produced); // nächster Scan überspringt sie ohne ffprobe
             if (recycle) Recycle(input);
 
             job.Finish(JobState.Done, $"Fertig → {Path.GetFileName(final)}"
@@ -224,6 +226,11 @@ public static partial class Encoder
 
     static async Task WaitUntilStable(string path, CancellationToken ct)
     {
+        // Schnellweg für vorhandene Dateien (Scan): länger unverändert und exklusiv zu öffnen = fertig geschrieben.
+        if (File.Exists(path) && File.GetLastWriteTimeUtc(path) < DateTime.UtcNow.AddSeconds(-10))
+            try { using var _ = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None); return; }
+            catch (IOException) { /* wird noch geschrieben (z.B. Kopie mit altem Zeitstempel) */ }
+
         long last = -1;
         while (true)
         {
@@ -244,6 +251,9 @@ public static partial class Encoder
         var output = await RunProcess(s.FfprobePath, $"-v error -show_entries format=duration -of default=nw=1:nk=1 {Q(file)}", null, default, file);
         return double.TryParse(output.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : 0;
     }
+
+    public static async Task<bool> HasTag(Settings s, string file, (string Key, string Value) tag) =>
+        await ReadTag(s, file, tag.Key) == tag.Value;
 
     static async Task<string?> ReadTag(Settings s, string file, string key)
     {

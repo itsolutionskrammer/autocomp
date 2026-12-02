@@ -34,6 +34,10 @@ public static class Db
                            state TEXT NOT NULL, in_size INTEGER NOT NULL, out_size INTEGER, seconds REAL, status TEXT);
         CREATE INDEX jobs_finished ON jobs(finished);
         """,
+        // v2 (1.0.7): bereits komprimierte Dateien – der Scan überspringt sie ohne ffprobe
+        """
+        CREATE TABLE known_files (path TEXT PRIMARY KEY COLLATE NOCASE, size INTEGER NOT NULL, mtime INTEGER NOT NULL, tag TEXT NOT NULL);
+        """,
     ];
 
     static SqliteConnection? _con;
@@ -102,5 +106,31 @@ public static class Db
         cmd.CommandText = sql;
         foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
         return cmd;
+    }
+}
+
+/// <summary>
+/// Dateien, die nachweislich den Tag tragen (von uns erzeugt oder per ffprobe geprüft).
+/// Gilt nur, solange Größe, Änderungszeit und Tag gleich sind – jede Änderung erzwingt eine neue Prüfung.
+/// </summary>
+public static class KnownFiles
+{
+    // ponytail: Tabelle wächst mit jeder Datei und wird nie ausgedünnt; bei Hunderttausenden Dateien Einträge gelöschter Dateien entfernen.
+    public static bool IsTagged(string path, (string Key, string Value) tag)
+    {
+        if (!Db.IsOpen) return false;
+        var fi = new FileInfo(path);
+        return Db.Use(c => Db.Cmd(c, "SELECT 1 FROM known_files WHERE path = $p AND size = $s AND mtime = $m AND tag = $t",
+            ("$p", path), ("$s", fi.Length), ("$m", fi.LastWriteTimeUtc.Ticks), ("$t", $"{tag.Key}={tag.Value}")).ExecuteScalar() is not null);
+    }
+
+    public static void Remember(string path, (string Key, string Value) tag)
+    {
+        if (!Db.IsOpen) return;
+        var fi = new FileInfo(path);
+        Db.Use(c => Db.Cmd(c, """
+            INSERT INTO known_files (path, size, mtime, tag) VALUES ($p, $s, $m, $t)
+            ON CONFLICT (path) DO UPDATE SET size = $s, mtime = $m, tag = $t
+            """, ("$p", path), ("$s", fi.Length), ("$m", fi.LastWriteTimeUtc.Ticks), ("$t", $"{tag.Key}={tag.Value}")).ExecuteNonQuery());
     }
 }

@@ -130,6 +130,15 @@ public class EncoderTests
             Assert.Equal(4, Stats.Recent(DateTime.MinValue).Count);
             Assert.Empty(Stats.Recent(DateTime.Now.AddMinutes(1)));
             Assert.Equal("Fertig", Stats.Recent(DateTime.MinValue)[^1].State);
+
+            // Bekannte Dateien: nur gültig, solange Datei und Tag unverändert sind
+            var video = path + ".mkv";
+            File.WriteAllText(video, "a");
+            KnownFiles.Remember(video, ("comment", "autocomp"));
+            Assert.True(KnownFiles.IsTagged(video, ("comment", "autocomp")));
+            Assert.False(KnownFiles.IsTagged(video, ("comment", "anders")));
+            File.WriteAllText(video, "geändert");
+            Assert.False(KnownFiles.IsTagged(video, ("comment", "autocomp")));
         }
         finally
         {

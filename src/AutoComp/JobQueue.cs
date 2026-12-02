@@ -119,18 +119,33 @@ public class JobQueue
     }
 
     /// <summary>Bereits vorhandene Dateien in den überwachten Ordnern einreihen (bereits getaggte werden übersprungen).</summary>
-    public Task ScanFolders() => Task.Run(() =>
+    public Task ScanFolders() => Task.Run(async () =>
     {
         Log.Info(Log.Watcher, "Scan der überwachten Ordner gestartet");
-        var count = 0;
-        foreach (var folder in _settings.Folders.Where(f => Directory.Exists(f.Path)).ToList())
-            foreach (var f in Directory.EnumerateFiles(folder.Path, "*",
-                         folder.Recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly))
-            {
-                count++;
-                Add(f, Scan);
-            }
-        Log.Info(Log.Watcher, $"Scan beendet: {count} Dateien geprüft");
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var files = _settings.Folders.Where(f => Directory.Exists(f.Path)).ToList()
+            .SelectMany(folder => Directory.EnumerateFiles(folder.Path, "*",
+                folder.Recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly))
+            .Where(f => !f.Contains(Encoder.TmpMarker, StringComparison.OrdinalIgnoreCase) && _settings.ProfileFor(f) is not null)
+            .ToList();
+
+        // Bereits komprimierte Dateien gar nicht erst einreihen: erst Datenbank, sonst ffprobe – parallel.
+        int known = 0, probed = 0;
+        var todo = new System.Collections.Concurrent.ConcurrentBag<string>();
+        await Parallel.ForEachAsync(files, new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (f, _) =>
+        {
+            if (_settings.ProfileFor(f)?.ParsedTag() is { } tag)
+                try
+                {
+                    if (KnownFiles.IsTagged(f, tag)) { Interlocked.Increment(ref known); return; }
+                    if (await Encoder.HasTag(_settings, f, tag)) { KnownFiles.Remember(f, tag); Interlocked.Increment(ref probed); return; }
+                }
+                catch (Exception) { /* gesperrt, unlesbar, ffprobe fehlt … → die Warteschlange prüft und meldet es */ }
+            todo.Add(f);
+        });
+        foreach (var f in todo.Order()) Add(f, Scan);
+        Log.Info(Log.Watcher, $"Scan beendet in {sw.Elapsed.TotalSeconds:0.0} s: {files.Count} Videodateien, " +
+            $"{known + probed} bereits komprimiert ({known} aus der Datenbank), {todo.Count} eingereiht");
     });
 
     async Task Loop()
