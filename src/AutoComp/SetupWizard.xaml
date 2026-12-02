@@ -4,7 +4,7 @@
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  Title="AutoComp einrichten" Width="640" Height="480" ResizeMode="NoResize"
                  ExtendsContentIntoTitleBar="True" WindowBackdropType="Mica" WindowStartupLocation="CenterScreen"
-                 Icon="pack://application:,,,/Assets/autocomp.ico">
+                 Icon="pack://application:,,,/AutoComp;component/Assets/autocomp.ico">
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -12,7 +12,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <ui:TitleBar Title="AutoComp einrichten" ShowMaximize="False" ShowMinimize="False">
-            <ui:TitleBar.Icon><ui:ImageIcon Source="pack://application:,,,/Assets/autocomp.ico" /></ui:TitleBar.Icon>
+            <ui:TitleBar.Icon><ui:ImageIcon Source="pack://application:,,,/AutoComp;component/Assets/autocomp.ico" /></ui:TitleBar.Icon>
         </ui:TitleBar>
 
         <!-- Schritt 1: Werkzeuge -->

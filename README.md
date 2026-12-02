@@ -1,4 +1,4 @@
-﻿# AutoComp
+# AutoComp
 
 Komprimiert Videos automatisch mit HandBrakeCLI oder ffmpeg – mit Einstellungen pro Container, optionalem Metadaten-Tag und Umbenennung.
 
@@ -15,7 +15,7 @@ Komprimiert Videos automatisch mit HandBrakeCLI oder ffmpeg – mit Einstellunge
 dotnet test
 dotnet run --project src/AutoComp
 ```
-Einstellungen: `%AppData%\AutoComp\settings.json` · Werkzeuge: `%LocalAppData%\AutoComp\tools`
+Daten (Einstellungen, Protokoll, Statistik): `%AppData%\AutoComp\autocomp.db` (SQLite; bleibt bei Updates, Neuinstallation und Deinstallation erhalten) · Werkzeuge: `%LocalAppData%\AutoComp\tools`
 
 ## Release
 Tag pushen: `git tag v1.0.1 && git push --tags` → der Workflow baut `AutoComp-win-Setup.exe` und veröffentlicht die Release.

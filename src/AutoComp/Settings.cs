@@ -87,24 +87,34 @@ public class Settings
 
     public Profile? ProfileFor(string path) => Profiles.FirstOrDefault(p => p.Matches(path));
 
-    static readonly string FilePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AutoComp", "settings.json");
+    /// <summary>Speicherort bis Version 1.0.5 – wird beim ersten Start einmalig übernommen und dann umbenannt.</summary>
+    static string LegacyFile => Path.Combine(Db.Dir, "settings.json");
 
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
 
     public static Settings Load(out bool firstRun)
     {
-        firstRun = !File.Exists(FilePath);
+        var json = Db.Use(c => Db.Cmd(c, "SELECT json FROM settings WHERE id = 1").ExecuteScalar() as string);
+        if (json is null && File.Exists(LegacyFile))
+        {
+            json = File.ReadAllText(LegacyFile);
+            Store(json);
+            File.Move(LegacyFile, LegacyFile + ".übernommen", true); // erst nach dem Speichern; bleibt als Sicherung liegen
+            Log.Info(Log.Settings, "settings.json in die Datenbank übernommen (Original bleibt als settings.json.übernommen erhalten)");
+        }
+
+        firstRun = json is null;
         Settings s;
-        if (firstRun) s = Defaults();
+        if (json is null) s = Defaults();
         else
         {
-            try { s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath), Json) ?? Defaults(); }
+            try { s = JsonSerializer.Deserialize<Settings>(json, Json) ?? Defaults(); }
             catch (JsonException ex)
             {
-                // Kaputte Datei nicht stillschweigend überschreiben: sichern, dann mit Standardwerten weiter.
-                File.Copy(FilePath, FilePath + ".bak", true);
-                Log.Warn(Log.Settings, $"settings.json unlesbar ({ex.Message}) – gesichert als settings.json.bak, Standardwerte geladen.");
+                // Kaputte Einstellungen nicht stillschweigend überschreiben: sichern, dann mit Standardwerten weiter.
+                var bak = Path.Combine(Db.Dir, $"einstellungen-unlesbar-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+                File.WriteAllText(bak, json);
+                Log.Warn(Log.Settings, $"Einstellungen unlesbar ({ex.Message}) – gesichert als {bak}, Standardwerte geladen.");
                 s = Defaults();
             }
         }
@@ -115,11 +125,12 @@ public class Settings
     public void Save()
     {
         foreach (var change in Changes()) Log.Info(Log.Settings, change);
-        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-        var tmp = FilePath + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json));
-        File.Move(tmp, FilePath, true);
+        Store(JsonSerializer.Serialize(this, Json));
     }
+
+    static void Store(string json) => Db.Use(c => Db.Cmd(c,
+        "INSERT INTO settings (id, json, updated) VALUES (1, $j, $t) ON CONFLICT (id) DO UPDATE SET json = $j, updated = $t",
+        ("$j", json), ("$t", Db.Time(DateTime.Now))).ExecuteNonQuery());
 
     // ---------- Änderungsprotokoll ----------
 

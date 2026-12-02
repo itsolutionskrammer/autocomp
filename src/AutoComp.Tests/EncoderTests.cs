@@ -107,6 +107,52 @@ public class EncoderTests
     }
 
     [Fact]
+    public void Db_MigratesOnceAndAggregatesStats()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"autocomp-test-{Guid.NewGuid():N}.db");
+        try
+        {
+            Db.Open(path);
+            Db.Close();
+            Db.Open(path); // erneutes Öffnen (wie nach einem Update): Schema steht, nichts wird neu angelegt
+
+            void Run(JobState state, long inSize, long? outSize) =>
+                new Job(@"C:\v\a.mkv") { ProfileName = "P", EncodeStarted = DateTime.Now, InSize = inSize, OutSize = outSize }.Finish(state, "x");
+            Run(JobState.Done, 1000, 400);
+            Run(JobState.Done, 1000, 600);
+            Run(JobState.Skipped, 500, 600); // verworfen: größer als Original
+            Run(JobState.Failed, 300, null);
+            new Job(@"C:\v\b.mkv").Finish(JobState.Skipped, "Tag vorhanden"); // nie komprimiert → zählt nicht
+
+            var t = Stats.Totals(DateTime.MinValue);
+            Assert.Equal((2, 1, 1, 0, 2000L, 1000L), (t.Done, t.Discarded, t.Failed, t.Canceled, t.Before, t.After));
+            Assert.Equal([new StatRow("P", 2, 2000, 1000)], Stats.ByProfile(DateTime.MinValue));
+            Assert.Equal(4, Stats.Recent(DateTime.MinValue).Count);
+            Assert.Empty(Stats.Recent(DateTime.Now.AddMinutes(1)));
+            Assert.Equal("Fertig", Stats.Recent(DateTime.MinValue)[^1].State);
+        }
+        finally
+        {
+            Db.Close();
+            foreach (var f in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(f);
+        }
+    }
+
+    [Fact]
+    public void Db_NeverOverwritesUnreadableFile()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"autocomp-test-{Guid.NewGuid():N}.db");
+        var junk = Enumerable.Range(0, 4096).Select(i => (byte)(i * 7)).ToArray();
+        File.WriteAllBytes(path, junk);
+        try
+        {
+            Assert.ThrowsAny<Exception>(() => Db.Open(path));
+            Assert.Equal(junk, File.ReadAllBytes(path));
+        }
+        finally { Db.Close(); File.Delete(path); }
+    }
+
+    [Fact]
     public void Tag_Parsing()
     {
         Assert.Equal(("comment", "autocomp"), new Profile { Tag = "comment = autocomp" }.ParsedTag());

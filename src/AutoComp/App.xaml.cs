@@ -29,8 +29,6 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
-        Log.Init();
-        Log.Info(Log.App, $"AutoComp {typeof(App).Assembly.GetName().Version?.ToString(3)} gestartet" + (e.Args.Contains("--tray") ? " (im Tray)" : ""));
         DispatcherUnhandledException += (_, ex) =>
         {
             Log.Error(Log.App, "Unerwarteter Fehler: " + ex.Exception);
@@ -40,6 +38,10 @@ public partial class App : Application
         };
         AppDomain.CurrentDomain.UnhandledException += (_, ex) => Log.Error(Log.App, "Absturz: " + ex.ExceptionObject);
         TaskScheduler.UnobservedTaskException += (_, ex) => Log.Error(Log.App, "Unbeobachteter Fehler: " + ex.Exception);
+
+        Db.Open(); // schlägt fehl (z.B. Datei beschädigt) → Fehlermeldung und Ende, nie überschreiben
+        Log.Init();
+        Log.Info(Log.App, $"AutoComp {typeof(App).Assembly.GetName().Version?.ToString(3)} gestartet" + (e.Args.Contains("--tray") ? " (im Tray)" : ""));
 
         var settings = Settings.Load(out bool firstRun);
         ApplyTheme(settings.Theme);
@@ -59,7 +61,7 @@ public partial class App : Application
         }
         settings.Save();
         // Bei jedem Ende speichern – auch Tray-Beenden, Abmelden, Herunterfahren, Update-Neustart.
-        Exit += (_, _) => { settings.Save(); Log.Info(Log.App, "AutoComp beendet"); };
+        Exit += (_, _) => { settings.Save(); Log.Info(Log.App, "AutoComp beendet"); Db.Close(); };
         SessionEnding += (_, ex) => { settings.Save(); Log.Info(Log.App, $"Windows-Sitzung endet ({ex.ReasonSessionEnding})"); };
 
         var window = new MainWindow(settings);

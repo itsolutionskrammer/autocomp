@@ -6,7 +6,7 @@
                  Title="AutoComp" Width="1100" Height="720" MinWidth="820" MinHeight="520"
                  ExtendsContentIntoTitleBar="True" WindowBackdropType="Mica" WindowCornerPreference="Round"
                  WindowStartupLocation="CenterScreen" AllowDrop="True" Drop="OnDrop"
-                 Icon="pack://application:,,,/Assets/autocomp.ico">
+                 Icon="pack://application:,,,/AutoComp;component/Assets/autocomp.ico">
     <ui:FluentWindow.Resources>
         <Style x:Key="Secondary" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -31,7 +31,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <ui:TitleBar Title="AutoComp – automatische Videokomprimierung">
-            <ui:TitleBar.Icon><ui:ImageIcon Source="pack://application:,,,/Assets/autocomp.ico" /></ui:TitleBar.Icon>
+            <ui:TitleBar.Icon><ui:ImageIcon Source="pack://application:,,,/AutoComp;component/Assets/autocomp.ico" /></ui:TitleBar.Icon>
         </ui:TitleBar>
 
         <Grid Grid.Row="1">
@@ -45,6 +45,7 @@
                 <ListBoxItem IsSelected="True"><StackPanel Orientation="Horizontal"><ui:SymbolIcon Symbol="TextBulletListLtr24" Margin="0,0,12,0" /><TextBlock Text="Warteschlange" /></StackPanel></ListBoxItem>
                 <ListBoxItem><StackPanel Orientation="Horizontal"><ui:SymbolIcon Symbol="VideoClip24" Margin="0,0,12,0" /><TextBlock Text="Profile" /></StackPanel></ListBoxItem>
                 <ListBoxItem><StackPanel Orientation="Horizontal"><ui:SymbolIcon Symbol="Folder24" Margin="0,0,12,0" /><TextBlock Text="Ordner &amp; Ausgabe" /></StackPanel></ListBoxItem>
+                <ListBoxItem><StackPanel Orientation="Horizontal"><ui:SymbolIcon Symbol="DataBarVertical24" Margin="0,0,12,0" /><TextBlock Text="Statistik" /></StackPanel></ListBoxItem>
                 <ListBoxItem><StackPanel Orientation="Horizontal"><ui:SymbolIcon Symbol="History24" Margin="0,0,12,0" /><TextBlock Text="Protokoll" /></StackPanel></ListBoxItem>
                 <ListBoxItem><StackPanel Orientation="Horizontal"><ui:SymbolIcon Symbol="Settings24" Margin="0,0,12,0" /><TextBlock Text="Einstellungen" /></StackPanel></ListBoxItem>
             </ListBox>
@@ -242,6 +243,88 @@
                     </StackPanel>
                 </ScrollViewer>
 
+                <!-- ===== Statistik ===== -->
+                <Grid x:Name="StatsPage" Grid.Row="1" Visibility="Collapsed">
+                    <Grid.Resources>
+                        <Style x:Key="Kpi" TargetType="TextBlock">
+                            <Setter Property="FontSize" Value="26" />
+                            <Setter Property="FontWeight" Value="SemiBold" />
+                            <Setter Property="Margin" Value="0,4,0,2" />
+                        </Style>
+                    </Grid.Resources>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <DockPanel Margin="0,0,0,12">
+                        <ComboBox x:Name="StatsPeriodBox" Width="190" SelectedIndex="0" SelectionChanged="OnStatsPeriodChanged">
+                            <ComboBoxItem Content="Gesamt" />
+                            <ComboBoxItem Content="Dieses Jahr" />
+                            <ComboBoxItem Content="Letzte 30 Tage" />
+                            <ComboBoxItem Content="Letzte 7 Tage" />
+                        </ComboBox>
+                        <TextBlock x:Name="StatsDbText" Style="{StaticResource Secondary}" VerticalAlignment="Center" Margin="16,0,0,0" />
+                    </DockPanel>
+                    <UniformGrid Grid.Row="1" Columns="4" Margin="0,0,0,12">
+                        <Border Style="{StaticResource Card}" Margin="0,0,8,0">
+                            <StackPanel><TextBlock Text="Komprimiert" Style="{StaticResource Secondary}" /><TextBlock x:Name="KpiFiles" Style="{StaticResource Kpi}" /><TextBlock x:Name="KpiFilesSub" Style="{StaticResource Secondary}" /></StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}" Margin="0,0,8,0">
+                            <StackPanel><TextBlock Text="Eingespart" Style="{StaticResource Secondary}" /><TextBlock x:Name="KpiSaved" Style="{StaticResource Kpi}" /><TextBlock x:Name="KpiSavedSub" Style="{StaticResource Secondary}" /></StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}" Margin="0,0,8,0">
+                            <StackPanel><TextBlock Text="Ø Größe danach" Style="{StaticResource Secondary}" /><TextBlock x:Name="KpiRatio" Style="{StaticResource Kpi}" /><TextBlock x:Name="KpiRatioSub" Style="{StaticResource Secondary}" /></StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel><TextBlock Text="Rechenzeit" Style="{StaticResource Secondary}" /><TextBlock x:Name="KpiTime" Style="{StaticResource Kpi}" /><TextBlock x:Name="KpiTimeSub" Style="{StaticResource Secondary}" /></StackPanel>
+                        </Border>
+                    </UniformGrid>
+                    <TabControl Grid.Row="2">
+                        <TabItem Header="Nach Profil">
+                            <DataGrid x:Name="StatsProfileGrid" IsReadOnly="True" AutoGenerateColumns="False" HeadersVisibility="Column" GridLinesVisibility="None" CanUserAddRows="False">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Profil" Binding="{Binding Name}" Width="*" />
+                                    <DataGridTextColumn Header="Dateien" Binding="{Binding Files}" Width="90" />
+                                    <DataGridTextColumn Header="Vorher" Binding="{Binding BeforeText}" Width="110" />
+                                    <DataGridTextColumn Header="Nachher" Binding="{Binding AfterText}" Width="110" />
+                                    <DataGridTextColumn Header="Eingespart" Binding="{Binding SavedText}" Width="110" />
+                                    <DataGridTextColumn Header="Ø Größe" Binding="{Binding RatioText}" Width="90" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </TabItem>
+                        <TabItem Header="Nach Monat">
+                            <DataGrid x:Name="StatsMonthGrid" IsReadOnly="True" AutoGenerateColumns="False" HeadersVisibility="Column" GridLinesVisibility="None" CanUserAddRows="False">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Monat" Binding="{Binding Name}" Width="*" />
+                                    <DataGridTextColumn Header="Dateien" Binding="{Binding Files}" Width="90" />
+                                    <DataGridTextColumn Header="Vorher" Binding="{Binding BeforeText}" Width="110" />
+                                    <DataGridTextColumn Header="Nachher" Binding="{Binding AfterText}" Width="110" />
+                                    <DataGridTextColumn Header="Eingespart" Binding="{Binding SavedText}" Width="110" />
+                                    <DataGridTextColumn Header="Ø Größe" Binding="{Binding RatioText}" Width="90" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </TabItem>
+                        <TabItem Header="Verlauf">
+                            <DataGrid x:Name="StatsJobGrid" IsReadOnly="True" AutoGenerateColumns="False" HeadersVisibility="Column" GridLinesVisibility="None" CanUserAddRows="False" EnableRowVirtualization="True" RowDetailsVisibilityMode="VisibleWhenSelected">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Zeit" Binding="{Binding Finished, StringFormat='dd.MM.yy HH:mm'}" Width="115" />
+                                    <DataGridTextColumn Header="Datei" Binding="{Binding FileName}" Width="*" />
+                                    <DataGridTextColumn Header="Profil" Binding="{Binding Profile}" Width="160" />
+                                    <DataGridTextColumn Header="Ergebnis" Binding="{Binding State}" Width="95" />
+                                    <DataGridTextColumn Header="Vorher" Binding="{Binding InText}" Width="90" />
+                                    <DataGridTextColumn Header="Nachher" Binding="{Binding OutText}" Width="90" />
+                                    <DataGridTextColumn Header="Größe" Binding="{Binding RatioText}" Width="65" />
+                                    <DataGridTextColumn Header="Dauer" Binding="{Binding DurationText}" Width="95" />
+                                </DataGrid.Columns>
+                                <DataGrid.RowDetailsTemplate>
+                                    <DataTemplate><TextBlock Text="{Binding Status}" TextWrapping="Wrap" Margin="8,2,8,6" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></DataTemplate>
+                                </DataGrid.RowDetailsTemplate>
+                            </DataGrid>
+                        </TabItem>
+                    </TabControl>
+                </Grid>
+
                 <!-- ===== Protokoll ===== -->
                 <Grid x:Name="LogPage" Grid.Row="1" Visibility="Collapsed">
                     <Grid.RowDefinitions>
@@ -266,7 +349,7 @@
                             <ComboBoxItem Content="Alle (30 Tage)" />
                         </ComboBox>
                         <ui:Button Content="Filter zurücksetzen" Icon="{ui:SymbolIcon Filter24}" Margin="0,0,8,8" Click="OnLogReset" />
-                        <ui:Button Content="Log-Ordner öffnen" Icon="{ui:SymbolIcon FolderOpen24}" Margin="0,0,8,8" Click="OnOpenLogFolder" />
+                        <ui:Button Content="Datenordner öffnen" Icon="{ui:SymbolIcon FolderOpen24}" Margin="0,0,8,8" Click="OnOpenLogFolder" />
                     </WrapPanel>
                     <TextBlock x:Name="LogCount" Grid.Row="1" Style="{StaticResource Secondary}" Margin="0,0,0,6" />
                     <DataGrid x:Name="LogGrid" Grid.Row="2" IsReadOnly="True" AutoGenerateColumns="False" HeadersVisibility="Column"

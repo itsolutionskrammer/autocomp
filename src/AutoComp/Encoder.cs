@@ -24,6 +24,13 @@ public class Job(string input) : Bindable
     public string Detail { get => _detail; set => Set(ref _detail, value); }
     public CancellationTokenSource Cts { get; } = new();
 
+    // Für die Statistik
+    public string? ProfileName { get; set; }
+    public Engine? Engine { get; set; }
+    public DateTime? EncodeStarted { get; set; }
+    public long InSize { get; set; }
+    public long? OutSize { get; set; }
+
     public bool IsFinished => State is JobState.Done or JobState.Skipped or JobState.Failed or JobState.Canceled;
 
     public void Finish(JobState state, string status)
@@ -33,6 +40,8 @@ public class Job(string input) : Bindable
         if (state == JobState.Done) Progress = 100;
         Log.Write(state switch { JobState.Failed => LogLevel.Fehler, JobState.Canceled => LogLevel.Warnung, _ => LogLevel.Info },
             Log.Queue, status, Input);
+        try { Stats.Record(this); }
+        catch (Exception ex) { Log.Error(Log.App, "Statistik konnte nicht gespeichert werden: " + ex.Message, Input); }
     }
 }
 
@@ -147,6 +156,10 @@ public static partial class Encoder
 
         try
         {
+            job.ProfileName = p.Name;
+            job.Engine = p.Engine;
+            job.InSize = inSize;
+            job.EncodeStarted = DateTime.Now; // ab hier zählt der Job in der Statistik
             var inDuration = await Duration(s, input);
             job.Status = "Komprimiere …";
             var log = await RunProcess(exe, EncodeArgs(p, input, tmpEncode), line =>
@@ -171,6 +184,7 @@ public static partial class Encoder
                 throw new IOException($"Dauer passt nicht (Original {inDuration:0.0}s, Ergebnis {outDuration:0.0}s) – Original bleibt unverändert.");
 
             var outSize = new FileInfo(result).Length;
+            job.OutSize = outSize;
             job.Detail = $"{Mb(inSize)} → {Mb(outSize)} ({100.0 * outSize / inSize:0}%)";
             Log.Info(Log.Encoder, $"Größe: {job.Detail}, Dauer {outDuration:0.0}s", input);
             if (s.DiscardIfLarger && outSize >= inSize)

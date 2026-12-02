@@ -45,7 +45,7 @@ public partial class MainWindow
         _tray = new Forms.NotifyIcon
         {
             // Kleine Variante aus der ICO statt der hochskalierten EXE-Grafik – scharf im Infobereich
-            Icon = new System.Drawing.Icon(Application.GetResourceStream(new Uri("pack://application:,,,/Assets/autocomp.ico")).Stream, Forms.SystemInformation.SmallIconSize),
+            Icon = new System.Drawing.Icon(Application.GetResourceStream(new Uri("pack://application:,,,/AutoComp;component/Assets/autocomp.ico")).Stream, Forms.SystemInformation.SmallIconSize),
             Text = "AutoComp",
             Visible = true,
             ContextMenuStrip = new Forms.ContextMenuStrip(),
@@ -55,6 +55,7 @@ public partial class MainWindow
         _tray.DoubleClick += (_, _) => ShowFromTray();
 
         InitLogPage();
+        Stats.Changed += () => Dispatcher.BeginInvoke(() => { if (StatsPage.Visibility == Visibility.Visible) RefreshStats(); });
         _queue.RestartWatchers();
         _ = CheckUpdates(silent: true);
     }
@@ -89,12 +90,16 @@ public partial class MainWindow
         Application.Current.Shutdown();
     }
 
+    /// <summary>In der Reihenfolge der Navigationseinträge.</summary>
+    UIElement[] Pages => [QueuePage, ProfilesPage, FoldersPage, StatsPage, LogPage, SettingsPage];
+
     void OnNavigate(object sender, SelectionChangedEventArgs e)
     {
         if (QueuePage is null) return; // während InitializeComponent
-        UIElement[] pages = [QueuePage, ProfilesPage, FoldersPage, LogPage, SettingsPage];
+        var pages = Pages;
         for (var i = 0; i < pages.Length; i++) pages[i].Visibility = i == Nav.SelectedIndex ? Visibility.Visible : Visibility.Collapsed;
         if (LogPage.Visibility == Visibility.Visible) UpdateLogCount();
+        if (StatsPage.Visibility == Visibility.Visible) RefreshStats();
         _settings.Save();
         _queue.RestartWatchers();
     }
@@ -393,7 +398,7 @@ public partial class MainWindow
         RefreshLog();
     }
 
-    void OnOpenLogFolder(object sender, RoutedEventArgs e) => Process.Start("explorer.exe", Log.Dir);
+    void OnOpenLogFolder(object sender, RoutedEventArgs e) => Process.Start("explorer.exe", Db.Dir);
 
     void OnShowJobLog(object sender, RoutedEventArgs e)
     {
@@ -402,7 +407,41 @@ public partial class MainWindow
         LogLevelBox.SelectedIndex = 0; // bei einer einzelnen Datei auch Details zeigen
         LogAreaBox.SelectedIndex = 0;
         LogPeriodBox.SelectedIndex = 2;
-        Nav.SelectedIndex = 3;
+        Nav.SelectedIndex = Array.IndexOf(Pages, LogPage);
         RefreshLog();
+    }
+
+    // ---------- Statistik ----------
+
+    void OnStatsPeriodChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (StatsPage?.Visibility == Visibility.Visible) RefreshStats(); // feuert schon während InitializeComponent
+    }
+
+    void RefreshStats()
+    {
+        var since = StatsPeriodBox.SelectedIndex switch
+        {
+            1 => new DateTime(DateTime.Today.Year, 1, 1),
+            2 => DateTime.Today.AddDays(-29),
+            3 => DateTime.Today.AddDays(-6),
+            _ => DateTime.MinValue,
+        };
+        var t = Stats.Totals(since);
+        KpiFiles.Text = t.Done == 1 ? "1 Datei" : $"{t.Done} Dateien";
+        var other = new[] { (t.Discarded, "verworfen"), (t.Failed, "Fehler"), (t.Canceled, "abgebrochen") }.Where(x => x.Item1 > 0).ToList();
+        KpiFilesSub.Text = other.Count > 0 ? string.Join(" · ", other.Select(x => $"{x.Item1} {x.Item2}")) : "ohne Fehler";
+        KpiSaved.Text = Stats.Size(t.Saved);
+        KpiSavedSub.Text = $"{Stats.Size(t.Before)} → {Stats.Size(t.After)}";
+        KpiRatio.Text = t.Before > 0 ? $"{100.0 * t.After / t.Before:0} %" : "–";
+        KpiRatioSub.Text = "des Originals";
+        KpiTime.Text = Stats.Duration(t.Seconds);
+        var runs = t.Done + t.Discarded + t.Failed + t.Canceled;
+        KpiTimeSub.Text = runs > 0 ? $"Ø {Stats.Duration(t.Seconds / runs)} pro Datei" : "";
+
+        StatsProfileGrid.ItemsSource = Stats.ByProfile(since);
+        StatsMonthGrid.ItemsSource = Stats.ByMonth(since);
+        StatsJobGrid.ItemsSource = Stats.Recent(since);
+        StatsDbText.Text = $"Gespeichert in {Db.FilePath}";
     }
 }
