@@ -195,7 +195,8 @@ public class ServerTests
             var entries = await b.InvokeAsync<List<DirEntry>>(nameof(AutoCompHub.ListDir), dir);
             Assert.Contains(entries, e => e.Name == "clip.tst" && !e.IsDir && e.Size == 1000);
 
-            bool Done(IEnumerable<JobDto> jobs) => jobs.Any(j => j.Input == file && j.State == JobState.Skipped);
+            // Übersprungen (Mindestgröße) – oder Fehlgeschlagen, wenn kein ffmpeg da ist (CI); es geht um die Verteilung, nicht den Encoder
+            bool Done(IEnumerable<JobDto> jobs) => jobs.Any(j => j.Input == file && j.State is JobState.Skipped or JobState.Failed);
         }
         finally
         {
