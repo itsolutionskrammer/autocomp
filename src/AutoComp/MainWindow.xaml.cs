@@ -1,135 +1,248 @@
 ﻿using System.ComponentModel;
-using System.IO;
-using System.Windows;
 using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Threading;
+using AutoComp.Client;
+using AutoComp.Server;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Win32;
 using Velopack;
 using Velopack.Sources;
-using Forms = System.Windows.Forms;
 
 namespace AutoComp;
 
+/// <summary>Client-Oberfläche: alles läuft auf dem Server, hier nur Anzeige und Befehle über <see cref="ServerConnection"/>.</summary>
 public partial class MainWindow
 {
-    const string RepoUrl = "https://github.com/itsolutionskrammer/autocomp";
-
-    readonly Settings _settings;
-    readonly JobQueue _queue;
-    readonly Forms.NotifyIcon _tray;
-    readonly UpdateManager _updates = new(new GithubSource(RepoUrl, null, false));
+    readonly ServerConnection _con;
+    readonly UpdateManager _updates = new(new GithubSource(ServerHost.RepoUrl, null, false));
     UpdateInfo? _pendingUpdate;
-    bool _exiting;
-    readonly ICollectionView _logView = CollectionViewSource.GetDefaultView(Log.Entries);
+    readonly ICollectionView _logView;
     readonly DispatcherTimer _logSearchDelay = new() { Interval = TimeSpan.FromMilliseconds(300) };
+    bool _saveDone;
 
-    public MainWindow(Settings settings)
+    Settings S => _con.Settings;
+
+    public MainWindow(ServerConnection con)
     {
+        _con = con;
+        _logView = CollectionViewSource.GetDefaultView(con.LogEntries);
         InitializeComponent();
-        _settings = settings;
-        _queue = new JobQueue(settings);
 
-        JobList.ItemsSource = _queue.Jobs;
-        _queue.Jobs.CollectionChanged += (_, _) => EmptyHint.Visibility = _queue.Jobs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        ProfileList.ItemsSource = settings.Profiles;
-        ProfileList.SelectedIndex = 0;
+        JobList.ItemsSource = con.Jobs;
+        con.Jobs.CollectionChanged += (_, _) => EmptyHint.Visibility = con.Jobs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         EngineBox.ItemsSource = Enum.GetValues<Engine>();
         ThemeBox.ItemsSource = Enum.GetValues<AppTheme>();
-        FolderList.ItemsSource = settings.Folders;
-        FoldersPage.DataContext = SettingsPage.DataContext = settings;
-        AutostartSwitch.IsChecked = App.IsAutostart;
-        VersionText.Text = $"Version {_updates.CurrentVersion?.ToString() ?? "Entwicklung"}";
-
-        _tray = new Forms.NotifyIcon
-        {
-            // Kleine Variante aus der ICO statt der hochskalierten EXE-Grafik – scharf im Infobereich
-            Icon = new System.Drawing.Icon(Application.GetResourceStream(new Uri("pack://application:,,,/AutoComp;component/Assets/autocomp.ico")).Stream, Forms.SystemInformation.SmallIconSize),
-            Text = "AutoComp",
-            Visible = true,
-            ContextMenuStrip = new Forms.ContextMenuStrip(),
-        };
-        _tray.ContextMenuStrip.Items.Add("Öffnen", null, (_, _) => ShowFromTray());
-        _tray.ContextMenuStrip.Items.Add("Beenden", null, (_, _) => Exit());
-        _tray.DoubleClick += (_, _) => ShowFromTray();
-
+        ThemeBox.SelectedItem = con.Config.Theme;
+        UserRoleBox.ItemsSource = new[] { Roles.User, Roles.Admin };
+        FingerprintBox.Text = con.Config.Fingerprint;
         InitLogPage();
-        Stats.Changed += () => Dispatcher.BeginInvoke(() => { if (StatsPage.Visibility == Visibility.Visible) RefreshStats(); });
-        _queue.RestartWatchers();
+
+        con.SettingsReplaced += BindSettings;
+        con.Loaded += OnServerLoaded;
+        con.ConnectionChanged += UpdateConnectionUi;
+        con.PausedChanged += UpdatePauseButton;
+        con.StatsChanged += () => { if (StatsPage.Visibility == Visibility.Visible) _ = RefreshStats(); };
+        con.ToolsProgress += s => DownloadStatus.Text = s;
+        con.ServerUpdating += v =>
+        {
+            UpdateText.Text = $"Der Server wird auf Version {v} aktualisiert und startet neu …";
+            UpdateBar.Visibility = Visibility.Visible;
+        };
+        UpdateConnectionUi();
+        Loaded += async (_, _) => await ConnectLoop();
+    }
+
+    // ---------- Verbindung ----------
+
+    async Task ConnectLoop()
+    {
+        while (true)
+            try
+            {
+                await _con.Connect();
+                return;
+            }
+            catch (UnauthorizedAccessException) { OnRelogin(this, new RoutedEventArgs()); return; }
+            catch (Exception ex)
+            {
+                ConnectionBarText.Text = $"Server {_con.Config.Address} nicht erreichbar ({ServerConnection.Clean(ex)}) – neuer Versuch in 5 s …";
+                await Task.Delay(5000);
+            }
+    }
+
+    void UpdateConnectionUi()
+    {
+        var connected = _con.IsConnected;
+        foreach (var page in Pages) page.IsEnabled = connected;
+        ConnectionBar.Visibility = ReloginButton.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
+        if (!connected) ConnectionBarText.Text = $"Keine Verbindung zum Server {_con.Config.Address} – verbinde …";
+    }
+
+    void OnServerLoaded()
+    {
+        var info = _con.Info!;
+        var me = _con.Me!;
+        UsersNav.Visibility = _con.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
+        if (!_con.IsAdmin && UsersPage.Visibility == Visibility.Visible) Nav.SelectedIndex = 0;
+        foreach (var c in new UIElement[] { HandBrakeBox, FfmpegBox, PickHandBrakeButton, PickFfmpegButton, DownloadButton }) c.IsEnabled = _con.IsAdmin;
+        ToolsHint.Visibility = _con.IsAdmin ? Visibility.Collapsed : Visibility.Visible;
+        FooterText.Text = $"{info.Machine}\n{me.Name} · {me.Role}";
+        ConnectionText.Text = $"Server „{info.Machine}“ ({_con.Config.BaseUri.Authority}) · angemeldet als {me.Name} ({me.Role})";
+        VersionText.Text = $"Diese App: {_updates.CurrentVersion?.ToString() ?? "Entwicklung"} · Server: {info.Version}"
+                           + (_con.Config.IsLocal ? "\nDie App auf diesem PC wird zusammen mit dem Server aktualisiert." : "");
+        if (info.Protocol != Protocol.Version)
+        {
+            UpdateText.Text = $"Der Server hat AutoComp {info.Version} – diese App passt nicht dazu. Bitte aktualisieren.";
+            UpdateBar.Visibility = Visibility.Visible;
+        }
+        UpdateLogCount();
+        if (StatsPage.Visibility == Visibility.Visible) _ = RefreshStats();
+        if (UsersPage.Visibility == Visibility.Visible) _ = RefreshUsers();
         _ = CheckUpdates(silent: true);
     }
 
-    // ---------- Fenster / Tray ----------
-
-    protected override void OnClosing(CancelEventArgs e)
+    void BindSettings()
     {
-        _settings.Save();
-        if (_exiting) return;
-        e.Cancel = true; // Schließen = in den Tray, Überwachung läuft weiter
-        Hide();
-        _tray.ShowBalloonTip(2000, "AutoComp", "Läuft im Hintergrund weiter.", Forms.ToolTipIcon.None);
+        var selected = (ProfileList.SelectedItem as Profile)?.Id;
+        ProfileList.ItemsSource = S.Profiles;
+        ProfileList.SelectedItem = S.Profiles.FirstOrDefault(p => p.Id == selected) ?? S.Profiles.FirstOrDefault();
+        FolderList.ItemsSource = S.Folders;
+        FoldersPage.DataContext = S;
+        ToolsCard.DataContext = S;
     }
 
-    internal void ShowFromTray()
+    void OnRelogin(object sender, RoutedEventArgs e)
     {
-        Show();
-        WindowState = WindowState.Normal;
-        Activate();
+        if (new ConnectWindow(_con.Config, relogin: true) { Owner = IsVisible ? this : null }.ShowDialog() == true) Restart();
     }
 
-    void Exit()
+    async void OnLogout(object sender, RoutedEventArgs e)
     {
-        if (_queue.Jobs.Any(j => j.State == JobState.Running) &&
-            MessageBox.Show("Es läuft noch eine Komprimierung. Trotzdem beenden?", "AutoComp", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
-            return;
-        foreach (var j in _queue.Jobs) j.Cts.Cancel();
-        _exiting = true;
-        _tray.Dispose();
-        Close();
+        await Call(nameof(AutoCompHub.Logout));
+        _con.Config.Token = null;
+        _con.Config.Save();
+        Restart();
+    }
+
+    /// <summary>Neu starten (andere Adresse/Anmeldung) – „--restart“ wartet, bis diese Instanz beendet ist.</summary>
+    void Restart()
+    {
+        _saveDone = true;
+        Process.Start(Environment.ProcessPath!, "--restart");
         Application.Current.Shutdown();
     }
 
-    /// <summary>In der Reihenfolge der Navigationseinträge.</summary>
-    UIElement[] Pages => [QueuePage, ProfilesPage, FoldersPage, StatsPage, LogPage, SettingsPage];
+    /// <summary>Hub-Aufruf mit Fehlermeldung statt Ausnahme; false bei Fehler.</summary>
+    async Task<bool> Call(string method, params object?[] args)
+    {
+        try
+        {
+            await _con.Hub.InvokeCoreAsync(method, args);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ServerConnection.Clean(ex), "AutoComp", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+    }
 
-    void OnNavigate(object sender, SelectionChangedEventArgs e)
+    async Task<T?> Call<T>(string method, params object?[] args)
+    {
+        try { return await _con.Hub.InvokeCoreAsync<T>(method, args); }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ServerConnection.Clean(ex), "AutoComp", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return default;
+        }
+    }
+
+    async Task Save()
+    {
+        if (await _con.SaveSettings() is { } error) MessageBox.Show(error, "Einstellungen", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    // ---------- Fenster ----------
+
+    protected override async void OnClosing(CancelEventArgs e)
+    {
+        if (_saveDone) return;
+        e.Cancel = true; // erst ungespeicherte Änderungen zum Server schicken
+        await Save();
+        _saveDone = true;
+        Close();
+    }
+
+    internal void BringToFront()
+    {
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    /// <summary>In der Reihenfolge der Navigationseinträge.</summary>
+    UIElement[] Pages => [QueuePage, ProfilesPage, FoldersPage, StatsPage, LogPage, UsersPage, SettingsPage];
+
+    async void OnNavigate(object sender, SelectionChangedEventArgs e)
     {
         if (QueuePage is null) return; // während InitializeComponent
         var pages = Pages;
         for (var i = 0; i < pages.Length; i++) pages[i].Visibility = i == Nav.SelectedIndex ? Visibility.Visible : Visibility.Collapsed;
+        await Save();
         if (LogPage.Visibility == Visibility.Visible) UpdateLogCount();
-        if (StatsPage.Visibility == Visibility.Visible) RefreshStats();
-        _settings.Save();
-        _queue.RestartWatchers();
+        if (StatsPage.Visibility == Visibility.Visible) await RefreshStats();
+        if (UsersPage.Visibility == Visibility.Visible) await RefreshUsers();
     }
 
     // ---------- Warteschlange ----------
 
     void OnDrop(object sender, DragEventArgs e)
     {
-        if (e.Data.GetData(DataFormats.FileDrop) is string[] paths)
-            Task.Run(() => { foreach (var p in paths) _queue.Add(p); });
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths || !_con.IsConnected) return;
+        // Der Server sieht nur seine eigenen Pfade: lokale Laufwerke dieses PCs gehen nicht, Netzlaufwerke als UNC-Pfad schon.
+        var usable = _con.Config.IsLocal ? paths.ToList() : paths.Select(ToUnc).OfType<string>().ToList();
+        if (usable.Count < paths.Length)
+            MessageBox.Show("Nur Dateien auf Netzwerkfreigaben (\\\\server\\freigabe) lassen sich hierher ziehen – der Server sieht die Laufwerke dieses PCs nicht.\n" +
+                            "Für Dateien auf dem Server: „Dateien hinzufügen“.", "AutoComp", MessageBoxButton.OK, MessageBoxImage.Information);
+        if (usable.Count > 0) _ = Call(nameof(AutoCompHub.Add), [usable.ToArray()]);
     }
 
-    void OnAddFiles(object sender, RoutedEventArgs e)
+    /// <summary>UNC-Pfad oder null. Verbundene Netzlaufwerke (Z:\…) werden in \\server\freigabe\… übersetzt.</summary>
+    static string? ToUnc(string path)
     {
-        var dlg = new OpenFileDialog { Multiselect = true, Title = "Videodateien auswählen" };
-        if (dlg.ShowDialog() == true) foreach (var f in dlg.FileNames) _queue.Add(f);
+        if (path.StartsWith(@"\\")) return path;
+        var drive = Path.GetPathRoot(path)?.TrimEnd('\\');
+        if (drive is not { Length: 2 }) return null;
+        var sb = new StringBuilder(512);
+        var len = sb.Capacity;
+        return WNetGetConnection(drive, sb, ref len) == 0 ? sb + path[2..] : null;
     }
 
-    async void OnScan(object sender, RoutedEventArgs e) => await _queue.ScanFolders();
+    [DllImport("mpr.dll", CharSet = CharSet.Unicode)]
+    static extern int WNetGetConnection(string localName, StringBuilder remoteName, ref int length);
 
-    void OnPause(object sender, RoutedEventArgs e)
+    async void OnAddFiles(object sender, RoutedEventArgs e)
     {
-        _queue.Paused = !_queue.Paused;
-        PauseButton.Content = _queue.Paused ? "Fortsetzen" : "Pausieren";
-        PauseButton.Icon = new Wpf.Ui.Controls.SymbolIcon(_queue.Paused ? Wpf.Ui.Controls.SymbolRegular.Play24 : Wpf.Ui.Controls.SymbolRegular.Pause24);
+        if (RemoteBrowser.Show(this, _con, RemoteBrowser.Mode.Files, "Videodateien oder Ordner auf dem Server") is { } paths)
+            await Call(nameof(AutoCompHub.Add), [paths.ToArray()]);
     }
 
-    void OnClearFinished(object sender, RoutedEventArgs e) => _queue.ClearFinished();
+    async void OnScan(object sender, RoutedEventArgs e) => await Call(nameof(AutoCompHub.Scan));
+    async void OnPause(object sender, RoutedEventArgs e) => await Call(nameof(AutoCompHub.SetPaused), !_con.Paused);
 
-    void OnCancelJob(object sender, RoutedEventArgs e) => _queue.Cancel((Job)((FrameworkElement)sender).DataContext);
+    void UpdatePauseButton()
+    {
+        PauseButton.Content = _con.Paused ? "Fortsetzen" : "Pausieren";
+        PauseButton.Icon = new Wpf.Ui.Controls.SymbolIcon(_con.Paused ? Wpf.Ui.Controls.SymbolRegular.Play24 : Wpf.Ui.Controls.SymbolRegular.Pause24);
+    }
+
+    async void OnClearFinished(object sender, RoutedEventArgs e) => await Call(nameof(AutoCompHub.ClearFinished));
+    async void OnCancelJob(object sender, RoutedEventArgs e) => await Call(nameof(AutoCompHub.Cancel), ((Job)((FrameworkElement)sender).DataContext).Id);
 
     // ---------- Profile ----------
 
@@ -137,73 +250,69 @@ public partial class MainWindow
     {
         ProfileEditor.DataContext = ProfileList.SelectedItem;
         ProfileEditor.IsEnabled = ProfileList.SelectedItem is not null;
-        RefreshPresetUi();
+        _ = RefreshPresetUi();
         UpdatePreview();
     }
 
     void OnEngineChanged(object sender, SelectionChangedEventArgs e) => UpdatePreview();
 
-    void RefreshPresetUi()
+    async Task RefreshPresetUi()
     {
         if (ProfileList.SelectedItem is not Profile p) return;
         var has = p.PresetFile.Length > 0;
         PresetChoice.Visibility = RemovePresetButton.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
         if (!has) return;
-        var names = HandBrakePreset.ReadFor(p).Select(x => x.Name).ToList();
+        List<string> names;
+        try { names = await _con.Hub.InvokeAsync<List<string>>(nameof(AutoCompHub.PresetNames), p.Id); }
+        catch (Exception) { names = []; } // z.B. Profil noch nicht gespeichert
+        if (ProfileList.SelectedItem != p) return; // inzwischen anderes Profil gewählt
         PresetFileText.Text = names.Count > 0
             ? $"Datei: {Path.GetFileName(p.PresetFile)} · {names.Count} Preset(s) – verwendet wird:"
-            : $"⚠ Preset-Datei fehlt oder ist ungültig: {p.PresetFile} – bitte neu importieren.";
+            : $"⚠ Preset-Datei fehlt auf dem Server oder ist ungültig: {p.PresetFile} – bitte neu importieren.";
         PresetBox.ItemsSource = names;
         PresetBox.SelectedItem = p.PresetName;
         PresetBox.Visibility = names.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    void OnImportPreset(object sender, RoutedEventArgs e)
+    async void OnImportPreset(object sender, RoutedEventArgs e)
     {
         if (ProfileList.SelectedItem is not Profile p) return;
         var gui = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "HandBrake");
-        var dlg = new OpenFileDialog
+        var dlg = new OpenFileDialog // Datei von diesem PC – der Server legt eine eigene Kopie an
         {
             Title = "HandBrake-Preset (JSON) auswählen",
             Filter = "HandBrake-Presets (*.json)|*.json|Alle Dateien|*.*",
             InitialDirectory = Directory.Exists(gui) ? gui : "", // dort liegen auch die Presets der HandBrake-GUI (presets.json)
         };
         if (dlg.ShowDialog() != true) return;
-        try
-        {
-            HandBrakePreset.Import(p, dlg.FileName);
-            _settings.Save();
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.Json.JsonException or UnauthorizedAccessException)
-        {
-            Log.Warn(Log.Settings, $"Import der Preset-Datei fehlgeschlagen: {dlg.FileName} – {ex.Message}");
-            MessageBox.Show($"Die Datei konnte nicht importiert werden:\n{ex.Message}", "HandBrake-Preset", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-        RefreshPresetUi();
-        UpdatePreview();
+        string content;
+        try { content = await File.ReadAllTextAsync(dlg.FileName); }
+        catch (IOException ex) { MessageBox.Show(ex.Message, "HandBrake-Preset"); return; }
+        await Save(); // der Server kennt das Profil erst nach dem Speichern
+        await Call(nameof(AutoCompHub.ImportPreset), p.Id, Path.GetFileName(dlg.FileName), content);
     }
 
-    void OnRemovePreset(object sender, RoutedEventArgs e)
+    async void OnRemovePreset(object sender, RoutedEventArgs e)
     {
         if (ProfileList.SelectedItem is not Profile p) return;
         p.PresetFile = p.PresetName = "";
-        _settings.Save();
-        RefreshPresetUi();
+        await Save();
+        await RefreshPresetUi();
         UpdatePreview();
     }
 
-    void OnAddProfile(object sender, RoutedEventArgs e)
+    async void OnAddProfile(object sender, RoutedEventArgs e)
     {
         var p = new Profile { Engine = Engine.Ffmpeg, Args = "-c:v libx265 -crf 26 -c:a copy" };
-        _settings.Profiles.Add(p);
+        S.Profiles.Add(p);
         ProfileList.SelectedItem = p;
-        _settings.Save();
+        await Save();
     }
 
-    void OnDeleteProfile(object sender, RoutedEventArgs e)
+    async void OnDeleteProfile(object sender, RoutedEventArgs e)
     {
-        if (ProfileList.SelectedItem is Profile p) _settings.Profiles.Remove(p);
-        _settings.Save();
+        if (ProfileList.SelectedItem is Profile p) S.Profiles.Remove(p);
+        await Save();
     }
 
     void OnPatternChanged(object sender, TextChangedEventArgs e) => UpdatePreview();
@@ -223,122 +332,131 @@ public partial class MainWindow
 
     // ---------- Ordner ----------
 
-    void OnAddFolder(object sender, RoutedEventArgs e)
+    async void OnAddFolder(object sender, RoutedEventArgs e)
     {
-        var dlg = new OpenFolderDialog { Title = "Zu überwachenden Ordner wählen" };
-        if (dlg.ShowDialog() == true && _settings.Folders.All(f => !f.Path.Equals(dlg.FolderName, StringComparison.OrdinalIgnoreCase)))
-            _settings.Folders.Add(new WatchFolder { Path = dlg.FolderName });
-        _settings.Save();
-        _queue.RestartWatchers();
+        if (RemoteBrowser.Show(this, _con, RemoteBrowser.Mode.Folder, "Zu überwachenden Ordner auf dem Server wählen") is not [var folder]) return;
+        if (S.Folders.All(f => !f.Path.Equals(folder, StringComparison.OrdinalIgnoreCase)))
+            S.Folders.Add(new WatchFolder { Path = folder });
+        await Save();
     }
 
-    void OnRemoveFolder(object sender, RoutedEventArgs e)
+    async void OnRemoveFolder(object sender, RoutedEventArgs e)
     {
-        _settings.Folders.Remove((WatchFolder)((FrameworkElement)sender).DataContext);
-        _settings.Save();
-        _queue.RestartWatchers();
+        S.Folders.Remove((WatchFolder)((FrameworkElement)sender).DataContext);
+        await Save();
     }
 
     void OnPickOutput(object sender, RoutedEventArgs e)
     {
-        var dlg = new OpenFolderDialog { Title = "Ausgabeordner wählen" };
-        if (dlg.ShowDialog() == true) OutputBox.Text = _settings.OutputFolder = dlg.FolderName;
+        if (RemoteBrowser.Show(this, _con, RemoteBrowser.Mode.Folder, "Ausgabeordner auf dem Server wählen", S.OutputFolder) is [var folder])
+            OutputBox.Text = S.OutputFolder = folder;
     }
 
     // ---------- Einstellungen ----------
 
-    void OnPickHandBrake(object sender, RoutedEventArgs e) => PickExe("HandBrakeCLI.exe", p => _settings.HandBrakePath = p);
-    void OnPickFfmpeg(object sender, RoutedEventArgs e) => PickExe("ffmpeg.exe", p => _settings.FfmpegPath = p);
+    void OnPickHandBrake(object sender, RoutedEventArgs e) => PickExe("HandBrakeCLI.exe", S.HandBrakePath, p => S.HandBrakePath = p);
+    void OnPickFfmpeg(object sender, RoutedEventArgs e) => PickExe("ffmpeg.exe", S.FfmpegPath, p => S.FfmpegPath = p);
 
-    void PickExe(string name, Action<string> set)
+    void PickExe(string name, string current, Action<string> set)
     {
-        var dlg = new OpenFileDialog { Filter = $"{name}|{name}", Title = $"{name} auswählen" };
-        if (dlg.ShowDialog() != true) return;
-        set(dlg.FileName);
-        RefreshSettingsPage();
+        if (RemoteBrowser.Show(this, _con, RemoteBrowser.Mode.File, $"{name} auf dem Server auswählen", Path.GetDirectoryName(current), name) is not [var file]) return;
+        set(file);
+        ToolsCard.DataContext = null; // Settings meldet keine Änderungen – neu binden
+        ToolsCard.DataContext = S;
     }
 
     async void OnDownloadTools(object sender, RoutedEventArgs e)
     {
         DownloadButton.IsEnabled = false;
-        try
-        {
-            await Tools.DownloadAll(_settings, new Progress<string>(s => DownloadStatus.Text = s));
-            _settings.Save();
-            RefreshSettingsPage();
-        }
-        catch (Exception ex) { DownloadStatus.Text = "Fehler: " + ex.Message; }
-        finally { DownloadButton.IsEnabled = true; }
+        await Save();
+        await Call(nameof(AutoCompHub.DownloadTools)); // Fortschritt kommt über ToolsProgress, neue Pfade über SettingsChanged
+        DownloadButton.IsEnabled = true;
     }
 
-    void RefreshSettingsPage()
+    void OnThemeChanged(object sender, SelectionChangedEventArgs e)
     {
-        SettingsPage.DataContext = null;
-        SettingsPage.DataContext = _settings;
+        if (ThemeBox.SelectedItem is not AppTheme theme || _con is null || theme == _con.Config.Theme) return;
+        _con.Config.Theme = theme;
+        _con.Config.Save();
+        App.ApplyTheme(theme);
     }
 
-    void OnAutostart(object sender, RoutedEventArgs e) => App.SetAutostart(AutostartSwitch.IsChecked == true);
-
-    void OnThemeChanged(object sender, SelectionChangedEventArgs e) => App.ApplyTheme(_settings.Theme);
-
-    // ---------- Updates (Velopack + GitHub Releases) ----------
+    // ---------- Updates ----------
 
     void OnCheckUpdates(object sender, RoutedEventArgs e) => _ = CheckUpdates(silent: false);
 
+    /// <summary>
+    /// Die App aktualisiert sich selbst – außer auf dem Server-PC: dort teilt sie sich den Programmordner mit dem Server,
+    /// dessen Update ersetzt sie mit. Ein Update aus der App heraus würde dort den Server beenden (Velopack beendet alle
+    /// Prozesse aus dem Programmordner) und nicht als Server neu starten.
+    /// </summary>
     async Task CheckUpdates(bool silent)
     {
-        if (!_updates.IsInstalled)
+        var status = new List<string>();
+        if (_con.IsAdmin)
         {
-            if (!silent) UpdateStatus.Text = "Updates nur in der installierten Version verfügbar.";
-            return;
+            var v = silent ? await TryCheckServer() : await Call<string?>(nameof(AutoCompHub.CheckServerUpdate));
+            ServerUpdateButton.Visibility = v is null ? Visibility.Collapsed : Visibility.Visible;
+            if (v is not null) ServerUpdateButton.Content = $"Server auf {v} aktualisieren";
+            status.Add(v is null ? "Server ist aktuell." : $"Server: Version {v} verfügbar.");
         }
-        try
+        if (!_con.Config.IsLocal)
         {
-            UpdateStatus.Text = "Suche …";
-            Log.Detail(Log.Update, $"Suche nach Updates ({RepoUrl})");
-            _pendingUpdate = await _updates.CheckForUpdatesAsync();
-            if (_pendingUpdate is null)
-            {
-                UpdateStatus.Text = "AutoComp ist aktuell.";
-                Log.Info(Log.Update, $"Keine neuere Version gefunden (installiert: {_updates.CurrentVersion})");
-                return;
-            }
-            UpdateStatus.Text = $"Version {_pendingUpdate.TargetFullRelease.Version} verfügbar.";
-            Log.Info(Log.Update, $"Update verfügbar: {_updates.CurrentVersion} → {_pendingUpdate.TargetFullRelease.Version}");
-            UpdateText.Text = $"Update verfügbar: Version {_pendingUpdate.TargetFullRelease.Version}";
-            UpdateBar.Visibility = Visibility.Visible;
+            if (!_updates.IsInstalled) status.Add("Updates der App nur in der installierten Version.");
+            else
+                try
+                {
+                    _pendingUpdate = await _updates.CheckForUpdatesAsync();
+                    status.Add(_pendingUpdate is null ? "Die App ist aktuell." : $"App: Version {_pendingUpdate.TargetFullRelease.Version} verfügbar.");
+                    if (_pendingUpdate is not null)
+                    {
+                        UpdateText.Text = $"Update der App verfügbar: Version {_pendingUpdate.TargetFullRelease.Version}";
+                        UpdateBar.Visibility = Visibility.Visible;
+                    }
+                }
+                catch (Exception ex) { status.Add("Update-Prüfung fehlgeschlagen: " + ex.Message); }
         }
-        catch (Exception ex)
+        if (!silent || _pendingUpdate is not null) UpdateStatus.Text = string.Join(" ", status);
+
+        async Task<string?> TryCheckServer()
         {
-            UpdateStatus.Text = silent ? "" : "Update-Prüfung fehlgeschlagen: " + ex.Message;
-            Log.Warn(Log.Update, "Update-Prüfung fehlgeschlagen: " + ex.Message);
+            try { return await _con.Hub.InvokeAsync<string?>(nameof(AutoCompHub.CheckServerUpdate)); }
+            catch (Exception) { return null; }
         }
     }
 
     async void OnApplyUpdate(object sender, RoutedEventArgs e)
     {
         if (_pendingUpdate is null) return;
-        if (_queue.Jobs.Any(j => j.State == JobState.Running) &&
-            MessageBox.Show("Laufende Komprimierung wird abgebrochen. Fortfahren?", "Update", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
-            return;
+        if (_con.Config.IsLocal) return; // siehe CheckUpdates
         try
         {
             ApplyUpdateButton.IsEnabled = false;
             UpdateText.Text = "Lade Update …";
-            Log.Info(Log.Update, $"Lade Version {_pendingUpdate.TargetFullRelease.Version} herunter");
+            await Save();
             await _updates.DownloadUpdatesAsync(_pendingUpdate, p => Dispatcher.Invoke(() => UpdateText.Text = $"Lade Update … {p} %"));
-            foreach (var j in _queue.Jobs) j.Cts.Cancel();
-            _settings.Save();
-            _tray.Dispose();
-            Log.Info(Log.Update, $"Installiere Version {_pendingUpdate.TargetFullRelease.Version} und starte neu");
+            _saveDone = true;
             _updates.ApplyUpdatesAndRestart(_pendingUpdate);
         }
         catch (Exception ex)
         {
-            Log.Error(Log.Update, "Update fehlgeschlagen: " + ex.Message);
             UpdateText.Text = "Update fehlgeschlagen: " + ex.Message;
             ApplyUpdateButton.IsEnabled = true;
         }
+    }
+
+    async void OnUpdateServer(object sender, RoutedEventArgs e)
+    {
+        if (_con.Jobs.Any(j => j.State == JobState.Running) &&
+            MessageBox.Show("Auf dem Server läuft eine Komprimierung – sie wird abgebrochen. Trotzdem aktualisieren?", "Server-Update",
+                MessageBoxButton.YesNo) != MessageBoxResult.Yes)
+            return;
+        ServerUpdateButton.IsEnabled = false;
+        if (await Call(nameof(AutoCompHub.UpdateServer)))
+            UpdateStatus.Text = _con.Config.IsLocal
+                ? "Der Server wird aktualisiert – diese App wird dabei beendet, danach bitte neu öffnen."
+                : "Der Server wird aktualisiert und ist gleich wieder da.";
+        ServerUpdateButton.IsEnabled = true;
     }
 
     void OnDismissUpdate(object sender, RoutedEventArgs e) => UpdateBar.Visibility = Visibility.Collapsed;
@@ -352,7 +470,7 @@ public partial class MainWindow
         LogGrid.ItemsSource = _logView;
         _logView.Filter = o => LogMatches((LogEntry)o);
         _logSearchDelay.Tick += (_, _) => { _logSearchDelay.Stop(); RefreshLog(); };
-        Log.Entries.CollectionChanged += (_, _) => { if (LogPage.Visibility == Visibility.Visible) UpdateLogCount(); };
+        _con.LogEntries.CollectionChanged += (_, _) => { if (LogPage.Visibility == Visibility.Visible) UpdateLogCount(); };
         RefreshLog();
     }
 
@@ -365,7 +483,8 @@ public partial class MainWindow
         var q = LogSearch.Text.Trim();
         return q.Length == 0
                || e.Message.Contains(q, StringComparison.OrdinalIgnoreCase)
-               || (e.File?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false);
+               || (e.File?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
+               || (e.User?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false);
     }
 
     void OnLogFilterChanged(object sender, RoutedEventArgs e)
@@ -382,11 +501,12 @@ public partial class MainWindow
         UpdateLogCount();
     }
 
-    void UpdateLogCount() => LogCount.Text = $"{LogGrid.Items.Count} von {Log.Entries.Count} Einträgen";
+    void UpdateLogCount() => LogCount.Text = $"{LogGrid.Items.Count} von {_con.LogEntries.Count} Einträgen";
 
     void OnLogSelected(object sender, SelectionChangedEventArgs e) =>
         LogDetail.Text = LogGrid.SelectedItem is LogEntry l
-            ? $"{l.Time:dd.MM.yyyy HH:mm:ss}  ·  {l.Level}  ·  {l.Area}" + (l.File is null ? "" : $"\nDatei: {l.File}") + $"\n\n{l.Message}"
+            ? $"{l.Time:dd.MM.yyyy HH:mm:ss}  ·  {l.Level}  ·  {l.Area}" + (l.User is null ? "" : $"  ·  {l.User}")
+              + (l.File is null ? "" : $"\nDatei: {l.File}") + $"\n\n{l.Message}"
             : "";
 
     void OnLogReset(object sender, RoutedEventArgs e)
@@ -397,8 +517,6 @@ public partial class MainWindow
         LogPeriodBox.SelectedIndex = 1;
         RefreshLog();
     }
-
-    void OnOpenLogFolder(object sender, RoutedEventArgs e) => Process.Start("explorer.exe", Db.Dir);
 
     void OnShowJobLog(object sender, RoutedEventArgs e)
     {
@@ -415,10 +533,10 @@ public partial class MainWindow
 
     void OnStatsPeriodChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (StatsPage?.Visibility == Visibility.Visible) RefreshStats(); // feuert schon während InitializeComponent
+        if (StatsPage?.Visibility == Visibility.Visible) _ = RefreshStats(); // feuert schon während InitializeComponent
     }
 
-    void RefreshStats()
+    async Task RefreshStats()
     {
         var since = StatsPeriodBox.SelectedIndex switch
         {
@@ -427,7 +545,10 @@ public partial class MainWindow
             3 => DateTime.Today.AddDays(-6),
             _ => DateTime.MinValue,
         };
-        var t = Stats.Totals(since);
+        StatsDto s;
+        try { s = await _con.Hub.InvokeAsync<StatsDto>(nameof(AutoCompHub.GetStats), since); }
+        catch (Exception ex) { StatsDbText.Text = "Statistik nicht abrufbar: " + ServerConnection.Clean(ex); return; }
+        var t = s.Totals;
         KpiFiles.Text = t.Done == 1 ? "1 Datei" : $"{t.Done} Dateien";
         var other = new[] { (t.Discarded, "verworfen"), (t.Failed, "Fehler"), (t.Canceled, "abgebrochen") }.Where(x => x.Item1 > 0).ToList();
         KpiFilesSub.Text = other.Count > 0 ? string.Join(" · ", other.Select(x => $"{x.Item1} {x.Item2}")) : "ohne Fehler";
@@ -439,9 +560,67 @@ public partial class MainWindow
         var runs = t.Done + t.Discarded + t.Failed + t.Canceled;
         KpiTimeSub.Text = runs > 0 ? $"Ø {Stats.Duration(t.Seconds / runs)} pro Datei" : "";
 
-        StatsProfileGrid.ItemsSource = Stats.ByProfile(since);
-        StatsMonthGrid.ItemsSource = Stats.ByMonth(since);
-        StatsJobGrid.ItemsSource = Stats.Recent(since);
-        StatsDbText.Text = $"Gespeichert in {Db.FilePath}";
+        StatsProfileGrid.ItemsSource = s.ByProfile;
+        StatsMonthGrid.ItemsSource = s.ByMonth;
+        StatsJobGrid.ItemsSource = s.Recent;
+        StatsDbText.Text = $"Gespeichert auf {_con.Info?.Machine} in {Path.Combine(_con.DataPath, "autocomp.db")}";
+    }
+
+    // ---------- Benutzer (Administrator) ----------
+
+    async Task RefreshUsers()
+    {
+        var selected = (UserGrid.SelectedItem as UserInfo)?.Id;
+        var users = await Call<List<UserInfo>>(nameof(AutoCompHub.GetUsers));
+        UserGrid.ItemsSource = users;
+        UserGrid.SelectedItem = users?.FirstOrDefault(u => u.Id == selected);
+        if (UserGrid.SelectedItem is null) OnNewUser(this, new RoutedEventArgs());
+    }
+
+    void OnUserSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (UserGrid.SelectedItem is not UserInfo u) return;
+        UserFormTitle.Text = "Benutzer bearbeiten";
+        UserNameBox.Text = u.Name;
+        UserNameBox.IsEnabled = false; // kein Umbenennen – das Protokoll verweist per Name
+        UserRoleBox.SelectedItem = u.Role;
+        UserPasswordLabel.Text = "Neues Passwort (leer = unverändert)";
+        UserPasswordBox.Password = "";
+        UserDeleteButton.Visibility = Visibility.Visible;
+        UserStatus.Text = "";
+    }
+
+    void OnNewUser(object sender, RoutedEventArgs e)
+    {
+        UserGrid.SelectedItem = null;
+        UserFormTitle.Text = "Neuer Benutzer";
+        UserNameBox.Text = "";
+        UserNameBox.IsEnabled = true;
+        UserRoleBox.SelectedItem = Roles.User;
+        UserPasswordLabel.Text = "Passwort (mind. 8 Zeichen)";
+        UserPasswordBox.Password = "";
+        UserDeleteButton.Visibility = Visibility.Collapsed;
+        UserStatus.Text = "";
+    }
+
+    async void OnSaveUser(object sender, RoutedEventArgs e)
+    {
+        var role = (string)UserRoleBox.SelectedItem;
+        var pw = UserPasswordBox.Password;
+        var name = UserNameBox.Text.Trim();
+        var ok = UserGrid.SelectedItem is UserInfo u
+            ? await Call(nameof(AutoCompHub.UpdateUser), u.Id, pw.Length == 0 ? null : pw, role)
+            : await Call(nameof(AutoCompHub.CreateUser), name, pw, role);
+        if (!ok) return;
+        await RefreshUsers();
+        UserGrid.SelectedItem = (UserGrid.ItemsSource as List<UserInfo>)?.FirstOrDefault(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        UserStatus.Text = "✓ Gespeichert";
+    }
+
+    async void OnDeleteUser(object sender, RoutedEventArgs e)
+    {
+        if (UserGrid.SelectedItem is not UserInfo u ||
+            MessageBox.Show($"Benutzer „{u.Name}“ löschen?", "Benutzer", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        if (await Call(nameof(AutoCompHub.DeleteUser), u.Id)) await RefreshUsers();
     }
 }

@@ -1,0 +1,98 @@
+<ui:FluentWindow x:Class="AutoComp.Client.ConnectWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 Title="AutoComp verbinden" Width="560" SizeToContent="Height" ResizeMode="NoResize"
+                 WindowStartupLocation="CenterScreen" ExtendsContentIntoTitleBar="True" WindowBackdropType="Mica"
+                 Icon="pack://application:,,,/AutoComp;component/Assets/autocomp.ico">
+    <ui:FluentWindow.Resources>
+        <Style x:Key="Label" TargetType="TextBlock">
+            <Setter Property="Margin" Value="0,12,0,4" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style x:Key="Secondary" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+    </ui:FluentWindow.Resources>
+    <StackPanel>
+        <ui:TitleBar Title="AutoComp verbinden" ShowMaximize="False" ShowMinimize="False">
+            <ui:TitleBar.Icon><ui:ImageIcon Source="pack://application:,,,/AutoComp;component/Assets/autocomp.ico" /></ui:TitleBar.Icon>
+        </ui:TitleBar>
+        <StackPanel Margin="24,8,24,24">
+
+            <!-- Modus -->
+            <StackPanel x:Name="ModePanel">
+                <TextBlock Text="Willkommen bei AutoComp 2" FontSize="20" FontWeight="SemiBold" />
+                <TextBlock Style="{StaticResource Secondary}" Margin="0,6,0,16"
+                           Text="Ein PC (der Server) komprimiert dauerhaft im Hintergrund – auch ohne angemeldeten Benutzer. Bedient wird er von beliebig vielen PCs aus über diese App." />
+                <ui:Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="16,12" Click="OnChooseServer" Margin="0,0,0,8">
+                    <StackPanel>
+                        <TextBlock Text="Diesen PC als Server einrichten" FontWeight="SemiBold" />
+                        <TextBlock Style="{StaticResource Secondary}" Text="Hier soll komprimiert werden. Übernimmt vorhandene Profile, Protokoll und Statistik." />
+                    </StackPanel>
+                </ui:Button>
+                <ui:Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="16,12" Click="OnChooseConnect">
+                    <StackPanel>
+                        <TextBlock Text="Mit einem AutoComp-Server verbinden" FontWeight="SemiBold" />
+                        <TextBlock x:Name="ConnectHint" Style="{StaticResource Secondary}" Text="Der Server läuft auf einem anderen PC im Netzwerk." />
+                    </StackPanel>
+                </ui:Button>
+            </StackPanel>
+
+            <!-- Server einrichten -->
+            <StackPanel x:Name="SetupPanel" Visibility="Collapsed">
+                <TextBlock Text="Diesen PC als Server einrichten" FontSize="20" FontWeight="SemiBold" />
+                <TextBlock Style="{StaticResource Secondary}" Margin="0,6,0,0"
+                           Text="AutoComp legt eine geplante Aufgabe an (Start mit Windows, auch ohne Anmeldung) und gibt Port 8765 in der Firewall für private Netzwerke frei. Windows fragt dafür nach Administratorrechten und dem Passwort deines Windows-Kontos." />
+                <StackPanel x:Name="AdminFields">
+                    <TextBlock Text="Erster AutoComp-Administrator" Style="{StaticResource Label}" Margin="0,16,0,4" />
+                    <TextBlock Style="{StaticResource Secondary}" Text="Eigenes AutoComp-Konto (unabhängig von Windows). Weitere Benutzer legst du danach unter „Benutzer“ an." />
+                    <TextBlock Text="Name" Style="{StaticResource Label}" />
+                    <ui:TextBox x:Name="AdminName" />
+                    <TextBlock Text="Passwort (mind. 8 Zeichen)" Style="{StaticResource Label}" />
+                    <ui:PasswordBox x:Name="AdminPassword" />
+                    <TextBlock Text="Passwort wiederholen" Style="{StaticResource Label}" />
+                    <ui:PasswordBox x:Name="AdminPassword2" />
+                </StackPanel>
+                <ui:Button x:Name="SetupButton" Content="Einrichten" Appearance="Primary" Click="OnSetup" Margin="0,20,0,0" />
+            </StackPanel>
+
+            <!-- Adresse -->
+            <StackPanel x:Name="AddressPanel" Visibility="Collapsed">
+                <TextBlock Text="Mit Server verbinden" FontSize="20" FontWeight="SemiBold" />
+                <TextBlock Text="Name oder IP-Adresse des Servers" Style="{StaticResource Label}" />
+                <ui:TextBox x:Name="AddressBox" PlaceholderText="z.B. medienpc oder 192.168.1.20" />
+                <TextBlock Style="{StaticResource Secondary}" Margin="0,4,0,0" Text="Anderer Port als 8765: name:port." />
+                <ui:Button x:Name="AddressButton" Content="Weiter" Appearance="Primary" Click="OnAddress" Margin="0,20,0,0" IsDefault="True" />
+            </StackPanel>
+
+            <!-- Fingerabdruck -->
+            <StackPanel x:Name="FingerprintPanel" Visibility="Collapsed">
+                <TextBlock Text="Ist das dein Server?" FontSize="20" FontWeight="SemiBold" />
+                <TextBlock x:Name="FingerprintIntro" Style="{StaticResource Secondary}" Margin="0,6,0,0" />
+                <TextBox x:Name="FingerprintText" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" Margin="0,12,0,0" />
+                <TextBlock Style="{StaticResource Secondary}" Margin="0,12,0,0"
+                           Text="Vergleiche ihn mit dem Fingerabdruck, den AutoComp auf dem Server unter Einstellungen → Verbindung anzeigt. Stimmt er nicht überein, nicht verbinden – dann gibt sich ein anderer PC als Server aus." />
+                <StackPanel Orientation="Horizontal" Margin="0,20,0,0">
+                    <ui:Button Content="Stimmt überein – vertrauen" Appearance="Primary" Click="OnTrust" Margin="0,0,8,0" />
+                    <ui:Button Content="Abbrechen" Click="OnBack" />
+                </StackPanel>
+            </StackPanel>
+
+            <!-- Anmelden -->
+            <StackPanel x:Name="LoginPanel" Visibility="Collapsed">
+                <TextBlock Text="Anmelden" FontSize="20" FontWeight="SemiBold" />
+                <TextBlock x:Name="LoginIntro" Style="{StaticResource Secondary}" Margin="0,6,0,0" />
+                <TextBlock Text="Name" Style="{StaticResource Label}" />
+                <ui:TextBox x:Name="LoginName" />
+                <TextBlock Text="Passwort" Style="{StaticResource Label}" />
+                <ui:PasswordBox x:Name="LoginPassword" />
+                <ui:Button x:Name="LoginButton" Content="Anmelden" Appearance="Primary" Click="OnLogin" Margin="0,20,0,0" IsDefault="True" />
+            </StackPanel>
+
+            <TextBlock x:Name="Status" TextWrapping="Wrap" Margin="0,16,0,0" Visibility="Collapsed" />
+            <ui:Button x:Name="BackButton" Content="Zurück" Appearance="Transparent" Click="OnBack" Margin="0,8,0,0" Visibility="Collapsed" />
+        </StackPanel>
+    </StackPanel>
+</ui:FluentWindow>

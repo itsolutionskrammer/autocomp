@@ -27,6 +27,7 @@ public abstract class Bindable : INotifyPropertyChanged
 /// <summary>Komprimier-Einstellungen für eine Gruppe von Containern (Dateiendungen).</summary>
 public class Profile : Bindable
 {
+    public Guid Id { get; set; } = Guid.NewGuid();
     string _name = "Neues Profil", _extensions = "mkv", _args = "", _outputExtension = "mkv",
         _tag = "comment=autocomp", _renamePattern = "{name}";
     Engine _engine;
@@ -63,6 +64,7 @@ public class Profile : Bindable
 
 public class WatchFolder : Bindable
 {
+    public Guid Id { get; set; } = Guid.NewGuid();
     string _path = "";
     bool _recursive = true;
     public string Path { get => _path; set => Set(ref _path, value); }
@@ -81,16 +83,23 @@ public class Settings
     public double MinSizeMb { get; set; } = 1;
     public string HandBrakePath { get; set; } = "";
     public string FfmpegPath { get; set; } = "";
-    public AppTheme Theme { get; set; }
+    /// <summary>Wird bei jeder inhaltlichen Änderung erhöht – optimistische Sperre gegen gleichzeitiges Bearbeiten.</summary>
+    public int Revision { get; set; }
 
     [JsonIgnore] public string FfprobePath => Path.Combine(Path.GetDirectoryName(FfmpegPath) ?? "", "ffprobe.exe");
 
-    public Profile? ProfileFor(string path) => Profiles.FirstOrDefault(p => p.Matches(path));
+    /// <summary>Server: Hub-Aufrufe ersetzen Profile/Ordner, während Encoder und Scan sie lesen – beide Seiten sperren hierauf.</summary>
+    [JsonIgnore] public object Sync { get; } = new();
+
+    public Profile? ProfileFor(string path) { lock (Sync) return Profiles.FirstOrDefault(p => p.Matches(path)); }
 
     /// <summary>Speicherort bis Version 1.0.5 – wird beim ersten Start einmalig übernommen und dann umbenannt.</summary>
     static string LegacyFile => Path.Combine(Db.Dir, "settings.json");
 
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
+
+    public string ToJson() => JsonSerializer.Serialize(this, Json);
+    public static Settings FromJson(string json) => JsonSerializer.Deserialize<Settings>(json, Json) ?? new Settings();
 
     public static Settings Load(out bool firstRun)
     {
@@ -122,11 +131,53 @@ public class Settings
         return s;
     }
 
-    public void Save()
+    /// <summary>Speichert und protokolliert Änderungen; true = es gab welche (Revision wurde erhöht).</summary>
+    public bool Save()
     {
-        foreach (var change in Changes()) Log.Info(Log.Settings, change);
+        var changes = Changes();
+        foreach (var change in changes) Log.Info(Log.Settings, change);
+        if (changes.Count > 0) Revision++;
         Store(JsonSerializer.Serialize(this, Json));
+        return changes.Count > 0;
     }
+
+    /// <summary>
+    /// Übernimmt einen vom Client bearbeiteten Stand in dieses Objekt. Profile/Ordner werden per Id abgeglichen,
+    /// damit das Änderungsprotokoll einzelne Felder statt „entfernt/hinzugefügt“ meldet.
+    /// </summary>
+    public void CopyFrom(Settings other)
+    {
+        lock (Sync)
+        {
+            CopyValues(other, this);
+            Merge(Profiles, other.Profiles);
+            Merge(Folders, other.Folders);
+        }
+
+        static void Merge<T>(ObservableCollection<T> mine, IList<T> theirs) where T : Bindable
+        {
+            var byId = mine.ToDictionary(Id);
+            var result = theirs.Select(t =>
+            {
+                if (!byId.TryGetValue(Id(t), out var m)) return t;
+                CopyValues(t, m);
+                return m;
+            }).ToList();
+            mine.Clear();
+            foreach (var x in result) mine.Add(x);
+        }
+        static Guid Id(object o) => (Guid)o.GetType().GetProperty("Id")!.GetValue(o)!;
+    }
+
+    static void CopyValues(object from, object to)
+    {
+        foreach (var p in to.GetType().GetProperties().Where(p => IsValue(p) && p.Name != nameof(Revision)))
+            p.SetValue(to, p.GetValue(from));
+    }
+
+    /// <summary>Einfache, beschreibbare Werte (string/Zahl/Enum/bool) – ohne Id und Revision, die keine Inhalte sind.</summary>
+    static bool IsValue(System.Reflection.PropertyInfo p) =>
+        p.CanWrite && (p.PropertyType == typeof(string) || p.PropertyType.IsValueType) && p.Name is not ("Id" or "Revision");
 
     static void Store(string json) => Db.Use(c => Db.Cmd(c,
         "INSERT INTO settings (id, json, updated) VALUES (1, $j, $t) ON CONFLICT (id) DO UPDATE SET json = $j, updated = $t",
@@ -140,7 +191,7 @@ public class Settings
     static readonly Dictionary<string, string> Labels = new()
     {
         ["OutputFolder"] = "Ausgabeordner", ["DeleteOriginal"] = "Original in Papierkorb", ["DiscardIfLarger"] = "Größeres Ergebnis verwerfen",
-        ["MinSizeMb"] = "Mindestgröße (MB)", ["HandBrakePath"] = "HandBrakeCLI-Pfad", ["FfmpegPath"] = "ffmpeg-Pfad", ["Theme"] = "Design",
+        ["MinSizeMb"] = "Mindestgröße (MB)", ["HandBrakePath"] = "HandBrakeCLI-Pfad", ["FfmpegPath"] = "ffmpeg-Pfad",
         ["Extensions"] = "Container", ["Engine"] = "Werkzeug", ["Args"] = "Argumente", ["OutputExtension"] = "Ausgabe-Container",
         ["RenamePattern"] = "Umbenennung", ["PresetFile"] = "HandBrake-Preset-Datei", ["PresetName"] = "HandBrake-Preset",["Recursive"] = "Unterordner", ["Path"] = "Pfad",
     };
@@ -171,7 +222,7 @@ public class Settings
     }
 
     static Snapshot Snap(object o, string kind, string name) => new(kind, name, o.GetType().GetProperties()
-        .Where(p => p.CanWrite && (p.PropertyType == typeof(string) || p.PropertyType.IsValueType))
+        .Where(IsValue)
         .ToDictionary(p => p.Name, p => Convert.ToString(p.GetValue(o), System.Globalization.CultureInfo.InvariantCulture) ?? ""));
 
     static Settings Defaults()

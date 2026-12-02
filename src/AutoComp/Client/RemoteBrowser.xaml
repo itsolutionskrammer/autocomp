@@ -1,0 +1,52 @@
+<ui:FluentWindow x:Class="AutoComp.Client.RemoteBrowser"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 Width="720" Height="560" MinWidth="480" MinHeight="360" WindowStartupLocation="CenterOwner"
+                 ExtendsContentIntoTitleBar="True" WindowBackdropType="Mica" ShowInTaskbar="False">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <ui:TitleBar x:Name="TitleBarControl" ShowMaximize="False" ShowMinimize="False" />
+
+        <Grid Grid.Row="1" Margin="16,4,16,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <ui:Button Icon="{ui:SymbolIcon ArrowUp24}" ToolTip="Übergeordneter Ordner" Click="OnUp" Margin="0,0,8,0" />
+            <ui:TextBox x:Name="PathBox" Grid.Column="1" PlaceholderText="Pfad auf dem Server, z.B. D:\Videos oder \\nas\videos" KeyDown="OnPathKey" />
+            <ui:Button Grid.Column="2" Content="Öffnen" Click="OnGo" Margin="8,0,0,0" />
+        </Grid>
+
+        <ListBox x:Name="List" Grid.Row="2" Margin="16,0" MouseDoubleClick="OnDoubleClick" SelectionChanged="OnSelection">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <StackPanel Orientation="Horizontal">
+                        <ui:SymbolIcon x:Name="Icon" Symbol="Document24" Margin="0,0,10,0" />
+                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <DataTemplate.Triggers>
+                        <DataTrigger Binding="{Binding IsDir}" Value="True">
+                            <Setter TargetName="Icon" Property="Symbol" Value="Folder24" />
+                        </DataTrigger>
+                    </DataTemplate.Triggers>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+
+        <DockPanel Grid.Row="3" Margin="16,12,16,16">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <ui:Button x:Name="OkButton" Appearance="Primary" Click="OnOk" Margin="0,0,8,0" IsDefault="True" />
+                <ui:Button Content="Abbrechen" IsCancel="True" />
+            </StackPanel>
+            <TextBlock x:Name="Hint" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        </DockPanel>
+    </Grid>
+</ui:FluentWindow>

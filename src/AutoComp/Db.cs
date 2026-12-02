@@ -10,7 +10,8 @@ namespace AutoComp;
 /// </summary>
 public static class Db
 {
-    public static string FilePath { get; private set; } = Path.Combine(
+    /// <summary>AUTOCOMP_DB: anderer Datenordner zum Testen (Server + Client), damit echte Daten unberührt bleiben.</summary>
+    public static string FilePath { get; private set; } = Environment.GetEnvironmentVariable("AUTOCOMP_DB") ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AutoComp", "autocomp.db");
     public static string Dir => Path.GetDirectoryName(FilePath)!;
 
@@ -37,6 +38,13 @@ public static class Db
         // v2 (1.0.7): bereits komprimierte Dateien – der Scan überspringt sie ohne ffprobe
         """
         CREATE TABLE known_files (path TEXT PRIMARY KEY COLLATE NOCASE, size INTEGER NOT NULL, mtime INTEGER NOT NULL, tag TEXT NOT NULL);
+        """,
+        // v3 (2.0.0): Server/Client – Benutzer, Anmeldungen, wer hat was ausgelöst
+        """
+        ALTER TABLE log ADD COLUMN user TEXT;
+        CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, hash BLOB NOT NULL, salt BLOB NOT NULL,
+                            role TEXT NOT NULL, created TEXT NOT NULL);
+        CREATE TABLE sessions (token_hash BLOB PRIMARY KEY, user_id INTEGER NOT NULL, expires TEXT NOT NULL);
         """,
     ];
 

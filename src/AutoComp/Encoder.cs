@@ -1,9 +1,9 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
-using Microsoft.VisualBasic.FileIO;
+using System.Runtime.InteropServices;
 
 namespace AutoComp;
 
@@ -16,7 +16,10 @@ public class Job(string input) : Bindable
     double _progress;
     string _detail = "";
 
+    public Guid Id { get; init; } = Guid.NewGuid();
     public string Input { get; } = input;
+    /// <summary>AutoComp-Benutzer, der die Datei eingereiht hat; null = Überwachung/Scan.</summary>
+    public string? User { get; init; }
     public string FileName => Path.GetFileName(Input);
     public JobState State { get => _state; set { Set(ref _state, value); Raise(nameof(IsFinished)); } }
     public string Status { get => _status; set => Set(ref _status, value); }
@@ -45,7 +48,7 @@ public class Job(string input) : Bindable
             try { tcs.SetResult(await probe()); }
             catch (Exception ex)
             {
-                Interlocked.CompareExchange(ref _tagProbe, null, tcs.Task); // Fehlschlag nicht merken – der nächste fragt neu
+                _ = Interlocked.CompareExchange(ref _tagProbe, null, tcs.Task); // Fehlschlag nicht merken – der nächste fragt neu
                 tcs.SetException(ex);
             }
         }
@@ -232,7 +235,7 @@ public static partial class Encoder
             File.Move(result, final, overwrite: true);
             Log.Info(Log.Encoder, (replacesInput ? "Original überschrieben: " : overwrites ? "Vorhandene Datei überschrieben: " : "Gespeichert als ") + final, input);
             if (tag is { } produced) KnownFiles.Remember(final, produced); // nächster Scan überspringt sie ohne ffprobe
-            if (recycle) Recycle(input);
+            if (recycle) recycle = Recycle(input);
 
             job.Finish(JobState.Done, $"Fertig → {Path.GetFileName(final)}"
                 + (replacesInput ? " (Original ersetzt)" : overwrites ? " (überschrieben)" : "")
@@ -353,11 +356,29 @@ public static partial class Encoder
         return root is { Length: > 0 } && !root.StartsWith(@"\\") && new DriveInfo(root).DriveType == DriveType.Fixed;
     }
 
-    static void Recycle(string path)
+    // Ohne jede Oberfläche: der Server läuft in Sitzung 0, ein Fehlerdialog dort würde unsichtbar hängen.
+    static bool Recycle(string path)
     {
-        FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+        var op = new ShFileOp { Func = 3 /* FO_DELETE */, From = path + "\0\0", Flags = 0x40 | 0x10 | 0x400 | 0x4 /* ALLOWUNDO|NOCONFIRMATION|NOERRORUI|SILENT */ };
+        var rc = SHFileOperation(ref op);
+        if (rc != 0 || op.Aborted)
+        {
+            Log.Warn(Log.Encoder, $"Original konnte nicht in den Papierkorb verschoben werden (Code {rc}) – bleibt erhalten.", path);
+            return false;
+        }
         Log.Info(Log.Encoder, "Original in den Papierkorb verschoben", path);
+        return true;
     }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct ShFileOp
+    {
+        public IntPtr Hwnd; public uint Func; public string From; public string? To; public ushort Flags;
+        [MarshalAs(UnmanagedType.Bool)] public bool Aborted; public IntPtr NameMappings; public string? Title;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern int SHFileOperation(ref ShFileOp op);
 
     static void TryDelete(string path)
     {

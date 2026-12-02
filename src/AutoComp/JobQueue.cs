@@ -1,7 +1,5 @@
-using System.Collections.ObjectModel;
 using System.IO;
 using System.Threading.Channels;
-using System.Windows.Threading;
 
 namespace AutoComp;
 
@@ -10,16 +8,27 @@ public class JobQueue
 {
     public const string Manual = "manuell", Watched = "Überwachung", Scan = "Scan";
 
-    public ObservableCollection<Job> Jobs { get; } = [];
+    readonly List<Job> _jobs = [];
+
+    /// <summary>Momentaufnahme (thread-sicher).</summary>
+    public List<Job> Jobs { get { lock (_jobs) return [.. _jobs]; } }
+
+    /// <summary>Liste geändert – Änderungen einzelner Jobs meldet <see cref="Job"/> selbst (PropertyChanged).</summary>
+    public event Action<Job>? JobAdded, JobRemoved;
+    public event Action? PausedChanged;
 
     public bool Paused
     {
         get => _paused;
-        set { _paused = value; Log.Info(Log.Queue, value ? "Warteschlange pausiert" : "Warteschlange fortgesetzt"); }
+        set
+        {
+            _paused = value;
+            Log.Info(Log.Queue, value ? "Warteschlange pausiert" : "Warteschlange fortgesetzt");
+            PausedChanged?.Invoke();
+        }
     }
 
     readonly Settings _settings;
-    readonly Dispatcher _ui = Dispatcher.CurrentDispatcher;
     readonly Channel<Job> _channel = Channel.CreateUnbounded<Job>();
     readonly List<FileSystemWatcher> _watchers = [];
     // Von uns erzeugte Dateien – sonst würde die Überwachung sie erneut komprimieren.
@@ -42,6 +51,7 @@ public class JobQueue
             foreach (var f in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories)) AddFile(f, source);
             return;
         }
+        if (!File.Exists(path)) { Log.Warn(Log.Queue, $"Nicht gefunden ({source}): {path}"); return; }
         AddFile(path, source);
     }
 
@@ -61,19 +71,21 @@ public class JobQueue
                 return null;
             }
 
-        return _ui.Invoke(() =>
+        Job job;
+        lock (_jobs)
         {
-            if (Jobs.Any(j => !j.IsFinished && string.Equals(j.Input, path, StringComparison.OrdinalIgnoreCase)))
+            if (_jobs.Any(j => !j.IsFinished && string.Equals(j.Input, path, StringComparison.OrdinalIgnoreCase)))
             {
                 Log.Detail(Log.Queue, "Bereits in der Warteschlange", path);
                 return null;
             }
-            var job = new Job(path);
-            Jobs.Add(job);
-            _channel.Writer.TryWrite(job);
-            Log.Info(Log.Queue, $"Hinzugefügt ({source})", path);
-            return job;
-        });
+            job = new Job(path) { User = Log.CurrentUser.Value };
+            _jobs.Add(job);
+        }
+        JobAdded?.Invoke(job);
+        _channel.Writer.TryWrite(job);
+        Log.Info(Log.Queue, $"Hinzugefügt ({source})", path);
+        return job;
     }
 
     public void Cancel(Job job)
@@ -83,10 +95,18 @@ public class JobQueue
         if (job.State == JobState.Waiting) job.Finish(JobState.Canceled, "Abgebrochen");
     }
 
+    public Job? Find(Guid id) { lock (_jobs) return _jobs.FirstOrDefault(j => j.Id == id); }
+
+    void Remove(Job job)
+    {
+        lock (_jobs) if (!_jobs.Remove(job)) return;
+        JobRemoved?.Invoke(job);
+    }
+
     public void ClearFinished()
     {
         var done = Jobs.Where(j => j.IsFinished).ToList();
-        foreach (var j in done) Jobs.Remove(j);
+        foreach (var j in done) Remove(j);
         Log.Detail(Log.Queue, $"{done.Count} erledigte Einträge aus der Liste entfernt");
     }
 
@@ -95,11 +115,11 @@ public class JobQueue
         foreach (var w in _watchers) w.Dispose();
         _watchers.Clear();
 
-        var signature = string.Join("|", _settings.Folders.Select(f => $"{f.Path}:{f.Recursive}:{Directory.Exists(f.Path)}"));
+        var signature = string.Join("|", Folders().Select(f => $"{f.Path}:{f.Recursive}:{Directory.Exists(f.Path)}"));
         var changed = signature != _watchSignature; // nur bei Änderung loggen – wird bei jedem Seitenwechsel aufgerufen
         _watchSignature = signature;
 
-        foreach (var folder in _settings.Folders)
+        foreach (var folder in Folders())
         {
             if (!Directory.Exists(folder.Path))
             {
@@ -133,7 +153,7 @@ public class JobQueue
         int files = 0, known = 0, probed = 0;
         var added = new List<Job>();
         // 1. Sofort einreihen (erscheint gleich in der Warteschlange) – nur aus der Datenbank bekannte Dateien nicht.
-        foreach (var folder in _settings.Folders.Where(f => Directory.Exists(f.Path)).ToList())
+        foreach (var folder in Folders().Where(f => Directory.Exists(f.Path)))
             foreach (var f in Directory.EnumerateFiles(folder.Path, "*",
                          folder.Recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly))
             {
@@ -153,11 +173,13 @@ public class JobQueue
             job.TryClaim(); // hat der Encoder den Job schon, überspringt er ihn mit demselben Ergebnis
             KnownFiles.Remember(job.Input, tag);
             Interlocked.Increment(ref probed);
-            _ui.BeginInvoke(() => Jobs.Remove(job)); // bereits komprimiert: nicht in der Liste stehen lassen
+            Remove(job); // bereits komprimiert: nicht in der Liste stehen lassen
         });
         Log.Info(Log.Watcher, $"Scan beendet in {sw.Elapsed.TotalSeconds:0.0} s: {files} Videodateien, " +
             $"{known + probed} bereits komprimiert ({known} aus der Datenbank), {added.Count - probed} zu komprimieren");
     });
+
+    List<WatchFolder> Folders() { lock (_settings.Sync) return [.. _settings.Folders]; }
 
     async Task Loop()
     {
@@ -165,6 +187,7 @@ public class JobQueue
         {
             while (_paused) await Task.Delay(500);
             if (job.IsFinished || !job.TryClaim()) continue; // abgebrochen oder vom Scan als „schon komprimiert“ entfernt
+            Log.CurrentUser.Value = job.User; // Protokoll dieses Jobs dem auslösenden Benutzer zuordnen
 
             var profile = _settings.ProfileFor(job.Input);
             if (profile is null) { job.Finish(JobState.Skipped, "Übersprungen: kein Profil"); continue; }

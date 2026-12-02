@@ -1,92 +1,95 @@
-﻿using System.IO;
+﻿using System.Diagnostics;
 using System.Windows;
+using AutoComp.Client;
+using AutoComp.Server;
 using Velopack;
 using Wpf.Ui.Appearance;
 using Wpf.Ui.Controls;
 
 namespace AutoComp;
 
+/// <summary>Ein Programm, drei Rollen: Client (Oberfläche), <c>--server</c> (ohne Fenster), <c>--install-server</c> (erhöht, einmalig).</summary>
 public static class Program
 {
     [STAThread]
-    public static void Main()
+    public static int Main()
     {
-        VelopackApp.Build().Run(); // muss zuerst laufen (Install-/Update-Hooks)
+        VelopackApp.Build() // muss zuerst laufen (Install-/Update-Hooks)
+            .OnBeforeUninstallFastCallback(_ => RemoveServerTask())
+            .Run();
+        var args = Environment.GetCommandLineArgs();
 
-        // Nur eine Instanz: zwei Instanzen würden dieselben Dateien parallel komprimieren.
-        // Ein zweiter Start (Startmenü, Desktop) holt stattdessen das Fenster der laufenden Instanz hervor.
+        if (args.Contains("--server")) return ServerHost.Run();
+
+        if (Array.IndexOf(args, "--install-server") is var i and >= 0 && i + 1 < args.Length)
+        {
+            new App().InitializeComponent(); // nur für Stil/Ressourcen des Passwort-Dialogs
+            App.ApplyTheme(AppTheme.System);
+            return ServerSetup.Install(args[i + 1]);
+        }
+
+        // Autostart aus Version 1.x („--tray“): die Arbeit macht jetzt der Server – Eintrag entfernen, nichts öffnen.
+        if (args.Contains("--tray"))
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true);
+            key?.DeleteValue("AutoComp", false);
+            return 0;
+        }
+
+        // Ein Client pro Windows-Sitzung; ein zweiter Start holt das vorhandene Fenster nach vorn.
         using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "AutoComp.ShowWindow");
-        using var mutex = new Mutex(true, "AutoComp.SingleInstance", out bool first);
+        using var mutex = new Mutex(false, "AutoComp.SingleInstance");
+        bool first;
+        try { first = mutex.WaitOne(args.Contains("--restart") ? 15_000 : 0); } // Neustart: warten, bis die alte Instanz zu ist
+        catch (AbandonedMutexException) { first = true; }
         if (!first)
         {
-            if (!Environment.GetCommandLineArgs().Contains("--tray")) showSignal.Set(); // Autostart soll nichts aufpoppen lassen
-            return;
+            showSignal.Set();
+            return 0;
         }
 
         var app = new App();
         app.InitializeComponent();
         ThreadPool.RegisterWaitForSingleObject(showSignal, (_, _) => app.Dispatcher.BeginInvoke(() =>
-            app.Windows.OfType<MainWindow>().FirstOrDefault()?.ShowFromTray()), null, Timeout.Infinite, executeOnlyOnce: false);
-        app.Run();
+            app.Windows.OfType<MainWindow>().FirstOrDefault()?.BringToFront()), null, Timeout.Infinite, executeOnlyOnce: false);
+        return app.Run();
+    }
+
+    static void RemoveServerTask()
+    {
+        // ponytail: ohne Adminrechte klappt das evtl. nicht; Firewall-Regel bleibt stehen (harmlos, Port ist dann zu).
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo("schtasks.exe", $"/delete /tn \"{ServerSetup.TaskName}\" /f") { CreateNoWindow = true, UseShellExecute = false });
+            p?.WaitForExit(10_000);
+        }
+        catch (Exception) { /* Deinstallation nicht blockieren */ }
     }
 }
 
 public partial class App : Application
 {
-    bool _started;
-
     protected override void OnStartup(StartupEventArgs e)
     {
         DispatcherUnhandledException += (_, ex) =>
         {
-            Log.Error(Log.App, "Unerwarteter Fehler: " + ex.Exception);
             System.Windows.MessageBox.Show(ex.Exception.ToString(), "AutoComp – unerwarteter Fehler");
             ex.Handled = true;
-            if (!_started) Shutdown(1); // ohne Hauptfenster wäre der Prozess unsichtbar und hängend
+            if (MainWindow is null) Shutdown(1); // ohne Hauptfenster wäre der Prozess unsichtbar und hängend
         };
-        AppDomain.CurrentDomain.UnhandledException += (_, ex) => Log.Error(Log.App, "Absturz: " + ex.ExceptionObject);
-        TaskScheduler.UnobservedTaskException += (_, ex) => Log.Error(Log.App, "Unbeobachteter Fehler: " + ex.Exception);
 
-        Db.Open(); // schlägt fehl (z.B. Datei beschädigt) → Fehlermeldung und Ende, nie überschreiben
-        Log.Init();
-        Log.Info(Log.App, $"AutoComp {typeof(App).Assembly.GetName().Version?.ToString(3)} gestartet" + (e.Args.Contains("--tray") ? " (im Tray)" : ""));
-
-        var settings = Settings.Load(out bool firstRun);
-        ApplyTheme(settings.Theme);
-
-        // Auch bei fehlenden Werkzeugen (z.B. nach Neuinstallation – Velopack leert %LocalAppData%\AutoComp).
-        var toolsMissing = !File.Exists(settings.HandBrakePath) || !File.Exists(settings.FfmpegPath);
-        if (firstRun || toolsMissing)
+        var config = ClientConfig.Load();
+        ApplyTheme(config.Theme);
+        if (config.Token is null && new ConnectWindow(config, relogin: config.Address.Length > 0).ShowDialog() != true)
         {
-            Log.Info(Log.App, firstRun ? "Erster Start – Einrichtungsassistent geöffnet" : "Werkzeuge fehlen – Einrichtungsassistent geöffnet");
-            var ok = new SetupWizard(settings, firstRun).ShowDialog() == true;
-            Log.Info(Log.App, ok ? "Einrichtungsassistent abgeschlossen" : "Einrichtungsassistent abgebrochen");
-            if (!ok && firstRun)
-            {
-                Shutdown();
-                return;
-            }
+            Shutdown();
+            return;
         }
-        settings.Save();
-        // Bei jedem Ende speichern – auch Tray-Beenden, Abmelden, Herunterfahren, Update-Neustart.
-        Exit += (_, _) => { settings.Save(); Log.Info(Log.App, "AutoComp beendet"); Db.Close(); };
-        SessionEnding += (_, ex) => { settings.Save(); Log.Info(Log.App, $"Windows-Sitzung endet ({ex.ReasonSessionEnding})"); };
 
-        var window = new MainWindow(settings);
-        _started = true;
-        if (!e.Args.Contains("--tray")) window.Show();
-    }
-
-    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-
-    public static bool IsAutostart => Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey)?.GetValue("AutoComp") is not null;
-
-    public static void SetAutostart(bool on)
-    {
-        using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey);
-        if (on) key.SetValue("AutoComp", $"\"{Environment.ProcessPath}\" --tray");
-        else key.DeleteValue("AutoComp", false);
-        Log.Info(Log.Settings, on ? $"Autostart aktiviert ({Environment.ProcessPath})" : "Autostart deaktiviert");
+        var window = new MainWindow(new ServerConnection(config));
+        MainWindow = window;
+        ShutdownMode = ShutdownMode.OnMainWindowClose; // kein Tray mehr: der Server arbeitet ohne Client weiter
+        window.Show();
     }
 
     public static void ApplyTheme(AppTheme theme)

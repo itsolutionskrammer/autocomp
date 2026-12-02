@@ -1,5 +1,6 @@
 namespace AutoComp.Tests;
 
+[Collection("Db")]
 public class EncoderTests
 {
     [Fact]

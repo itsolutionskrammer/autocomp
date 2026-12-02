@@ -1,25 +1,36 @@
 # AutoComp
 
 Komprimiert Videos automatisch mit HandBrakeCLI oder ffmpeg – mit Einstellungen pro Container, optionalem Metadaten-Tag und Umbenennung.
+Ein PC (**Server**) komprimiert dauerhaft im Hintergrund, auch ohne angemeldeten Benutzer; bedient wird er von beliebig vielen PCs über die **AutoComp-App**.
 
 ## Funktionen
-- **Ordner überwachen** + Drag & Drop / „Dateien hinzufügen“; eine Datei nach der anderen, Encoder läuft mit niedriger Priorität.
+- **Ordner überwachen** + „Dateien hinzufügen“ (Dateiauswahl auf dem Server) / Drag & Drop von Netzwerkpfaden; eine Datei nach der anderen, Encoder läuft mit niedriger Priorität.
 - **Profile pro Container** (Dateiendungen): Werkzeug, Argumente, Ausgabe-Container, Tag (`key=value`), Umbenennungsmuster (`{name} {ext} {date} {profile}`).
 - **Schutz vor Datenverlust**: Encode in Temp-Datei, Dauer wird gegen das Original geprüft, Original nur in den Papierkorb (nie auf Netz-/Wechsellaufwerken).
 - **Kein Doppel-Komprimieren**: Dateien mit gesetztem Tag werden übersprungen.
-- Einrichtungsassistent beim ersten Start (lädt HandBrakeCLI + ffmpeg von GitHub), Tray-Betrieb, Autostart, Hell/Dunkel.
-- Installer + automatische Updates über [Velopack](https://velopack.io) und GitHub Releases.
+- **Mehrere Benutzer**: eigene AutoComp-Konten (Administrator/Benutzer), Protokoll zeigt, wer was ausgelöst hat; alle Apps sehen Warteschlange, Einstellungen und Protokoll live.
+- **Sicher im LAN**: HTTPS mit eigenem Zertifikat, die App prüft dessen Fingerabdruck; Firewall-Freigabe nur für private/Domänen-Netzwerke.
+- Installer + automatische Updates über [Velopack](https://velopack.io) und GitHub Releases (Server aktualisiert sich selbst, wenn nichts läuft).
+
+## Einrichten
+1. **Server-PC**: `AutoComp-win-Setup.exe` installieren → „Diesen PC als Server einrichten“ → ersten Administrator anlegen → Windows fragt nach Adminrechten und dem Passwort des Windows-Kontos (für die geplante Aufgabe „AutoComp Server“, die beim Systemstart läuft). Werkzeuge lädt der Server selbst herunter.
+2. **Weitere PCs**: dieselbe Setup-Datei installieren → „Mit einem AutoComp-Server verbinden“ → Name/IP des Servers → Fingerabdruck mit dem auf dem Server (Einstellungen → Verbindung) vergleichen → anmelden.
+3. Benutzer legt ein Administrator unter **Benutzer** an.
+
+Pfade (überwachte Ordner, Ausgabe, Dateien) gelten immer **auf dem Server**. Netzlaufwerke als UNC-Pfad angeben (`\\nas\videos`) – Laufwerksbuchstaben aus der Windows-Anmeldung gibt es für den Server nicht.
 
 ## Entwickeln
 ```
 dotnet test
-dotnet run --project src/AutoComp
+dotnet run --project src/AutoComp            # App
+src\AutoComp\bin\Debug\net10.0-windows\AutoComp.exe --server
 ```
-Daten (Einstellungen, Protokoll, Statistik): `%AppData%\AutoComp\autocomp.db` (SQLite; bleibt bei Updates, Neuinstallation und Deinstallation erhalten) · Werkzeuge: `%LocalAppData%\AutoComp\tools`
+Zum Testen ohne echte Daten `AUTOCOMP_DB` auf eine Test-Datenbank setzen (gilt für Server und App).
+
+Daten (Einstellungen, Protokoll, Statistik, Benutzer): `%AppData%\AutoComp\autocomp.db` (SQLite; bleibt bei Updates, Neuinstallation und Deinstallation erhalten), dazu `server.pfx` (Zertifikat) und `client.json` (Verbindung der App) · Werkzeuge: `%LocalAppData%\AutoComp\tools`
 
 ## Release
-Tag pushen: `git tag v1.0.1 && git push --tags` → der Workflow baut `AutoComp-win-Setup.exe` und veröffentlicht die Release.
-   Installierte Versionen finden das Update beim Start.
+Tag pushen: `git tag v2.0.0 && git push --tags` → der Workflow baut `AutoComp-win-Setup.exe` und veröffentlicht die Release.
 
 Lokal: `dotnet publish src/AutoComp -c Release -r win-x64 --self-contained -o publish` und
-`dotnet vpk pack -u AutoComp -v 1.0.0 -p publish -e AutoComp.exe --shortcuts Desktop,StartMenuRoot -i src/AutoComp/Assets/autocomp.ico -o releases`.
+`dotnet vpk pack -u AutoComp -v 2.0.0 -p publish -e AutoComp.exe --shortcuts Desktop,StartMenuRoot -i src/AutoComp/Assets/autocomp.ico -o releases`.
