@@ -43,8 +43,9 @@ public class EncoderTests
         Assert.Equal("-hide_banner -nostdin -y -i \"a.mp4\" -crf 23 -progress pipe:1 -nostats \"b.mp4\"",
             Encoder.EncodeArgs(ff, "a.mp4", "b.mp4"));
 
-        Assert.Contains("-movflags use_metadata_tags", Encoder.TagArgs("a.mp4", "b.mp4", "k", "v"));
-        Assert.DoesNotContain("movflags", Encoder.TagArgs("a.mkv", "b.mkv", "k", "v"));
+        Assert.Contains("-movflags use_metadata_tags", Encoder.TagArgs("a.mp4", "b.mp4", "meinkey", "v")); // eigener Schlüssel
+        Assert.DoesNotContain("movflags", Encoder.TagArgs("a.mp4", "b.mp4", "comment", "v"));             // Explorer: „Kommentare“
+        Assert.DoesNotContain("movflags", Encoder.TagArgs("a.mkv", "b.mkv", "meinkey", "v"));
     }
 
     [Fact]

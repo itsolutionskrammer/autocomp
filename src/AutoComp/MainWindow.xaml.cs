@@ -207,7 +207,8 @@ public partial class MainWindow
     {
         if (ProfileList.SelectedItem is not Profile p) return;
         PatternPreview.Text = $"Beispiel: Urlaub.{p.Extensions.Split(',')[0].Trim()} → {Encoder.OutputName(p.RenamePattern, "Urlaub.mkv", p.Name, DateTime.Now)}.{p.OutputExtension.TrimStart('.')}"
-                              + "   ·   Platzhalter: {name} {ext} {date} {profile}";
+                              + "   ·   Platzhalter: {name} {ext} {date} {profile}"
+                              + "\nExistiert die Zieldatei schon (z.B. gleicher Name im selben Ordner), wird sie überschrieben – auch das Original.";
         ArgsHint.Text = p.Engine == Engine.HandBrake
             ? Encoder.UsesPresetFile(p)
                 ? $"Zusätzliche HandBrakeCLI-Optionen zum Preset „{p.PresetName}“ (optional), z.B. -q 22. Ein-/Ausgabe setzt AutoComp."

@@ -66,11 +66,19 @@ public static partial class Encoder
         _ => $"-hide_banner -nostdin -y -i {Q(input)} {p.Args} -progress pipe:1 -nostats {Q(output)}",
     };
 
+    /// <summary>Schlüssel, die MP4/MOV nativ speichert – Windows-Explorer & Co. zeigen sie an (comment = „Kommentare“).</summary>
+    static readonly HashSet<string> Mp4StandardKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "title", "artist", "album_artist", "album", "comment", "description", "synopsis", "genre", "date", "year",
+        "composer", "copyright", "grouping", "lyrics", "keywords", "show", "episode_id", "network", "track", "disc",
+    };
+
     public static string TagArgs(string input, string output, string key, string value)
     {
-        var mov = Path.GetExtension(output).ToLowerInvariant() is ".mp4" or ".m4v" or ".mov";
+        // use_metadata_tags nur für eigene Schlüssel: es schreibt ein Format, das der Explorer nicht liest.
+        var custom = Path.GetExtension(output).ToLowerInvariant() is ".mp4" or ".m4v" or ".mov" && !Mp4StandardKeys.Contains(key);
         return $"-hide_banner -nostdin -y -i {Q(input)} -map 0 -c copy -metadata {Q($"{key}={value}")}"
-             + (mov ? " -movflags use_metadata_tags" : "") + $" {Q(output)}";
+             + (custom ? " -movflags use_metadata_tags" : "") + $" {Q(output)}";
     }
 
     /// <summary>HandBrakeCLI: "Encoding: task 1 of 1, 45.67 % (…)"</summary>
@@ -172,21 +180,25 @@ public static partial class Encoder
             }
 
             var final = Path.Combine(dir, $"{name}.{ext}");
-            var recycle = s.DeleteOriginal && OnFixedDrive(input);
-            if (s.DeleteOriginal && !recycle)
-                Log.Warn(Log.Encoder, "Original bleibt erhalten: Netz-/Wechsellaufwerk ohne Papierkorb.", input);
             var replacesInput = string.Equals(Path.GetFullPath(final), Path.GetFullPath(input), StringComparison.OrdinalIgnoreCase);
-            if (File.Exists(final) && !(recycle && replacesInput)) final = Unique(final);
+            var overwrites = File.Exists(final);
+            var recycle = s.DeleteOriginal && !replacesInput && OnFixedDrive(input);
+            if (s.DeleteOriginal && !replacesInput && !recycle)
+                Log.Warn(Log.Encoder, "Original bleibt erhalten: Netz-/Wechsellaufwerk ohne Papierkorb.", input);
 
-            // Ab hier nichts mehr löschen: Ergebnis ist fertig, Original wird ggf. gleich entfernt.
+            // Ab hier nichts mehr löschen: Ergebnis ist geprüft (Dauer), Original wird ggf. gleich ersetzt.
             keepTmp = true;
             markProduced(final);
-            if (recycle && replacesInput) Recycle(input);
-            File.Move(result, final);
-            Log.Info(Log.Encoder, $"Gespeichert als {final}", input);
-            if (recycle && !replacesInput) Recycle(input);
+            // Gleicher Zielname → vorhandene Datei (auch das Original) wird ersetzt. Temp liegt im Zielordner,
+            // also gleiches Laufwerk: der Austausch ist atomar, es gibt keinen Moment ohne Datei.
+            File.Move(result, final, overwrite: true);
+            Log.Info(Log.Encoder, (replacesInput ? "Original überschrieben: " : overwrites ? "Vorhandene Datei überschrieben: " : "Gespeichert als ") + final, input);
+            if (recycle) Recycle(input);
 
-            job.Finish(JobState.Done, recycle ? $"Fertig → {Path.GetFileName(final)} (Original im Papierkorb)" : $"Fertig → {Path.GetFileName(final)}");
+            job.Finish(JobState.Done, $"Fertig → {Path.GetFileName(final)}"
+                + (replacesInput ? " (Original ersetzt)" : overwrites ? " (überschrieben)" : "")
+                + (recycle ? " (Original im Papierkorb)" : "")
+                + (tag is { } done ? $" · Tag {done.Key}={done.Value}" : ""));
         }
         finally
         {
@@ -290,18 +302,6 @@ public static partial class Encoder
     {
         FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
         Log.Info(Log.Encoder, "Original in den Papierkorb verschoben", path);
-    }
-
-    static string Unique(string path)
-    {
-        var dir = Path.GetDirectoryName(path)!;
-        var stem = Path.GetFileNameWithoutExtension(path);
-        var ext = Path.GetExtension(path);
-        for (var i = 2; ; i++)
-        {
-            var candidate = Path.Combine(dir, $"{stem} ({i}){ext}");
-            if (!File.Exists(candidate)) return candidate;
-        }
     }
 
     static void TryDelete(string path)

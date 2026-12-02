@@ -183,7 +183,7 @@
                                 <TextBlock Text="Nach dem Komprimieren: Tag setzen (ffmpeg, key=value)" Style="{StaticResource Label}" />
                                 <ui:TextBox Text="{Binding Tag, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="comment=autocomp  (leer = kein Tag)" />
                                 <TextBlock Style="{StaticResource Secondary}" TextWrapping="Wrap" TextTrimming="None" FontSize="12" Margin="0,4,0,0"
-                                           Text="Dateien, die diesen Tag bereits tragen, werden nicht erneut komprimiert." />
+                                           Text="Dateien, die diesen Tag bereits tragen, werden nicht erneut komprimiert. Tipp: comment=… erscheint im Explorer unter Eigenschaften → Details → „Kommentare“." />
 
                                 <TextBlock Text="Nach dem Komprimieren: umbenennen" Style="{StaticResource Label}" />
                                 <ui:TextBox x:Name="PatternBox" Text="{Binding RenamePattern, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="{}{name}_komprimiert" TextChanged="OnPatternChanged" />
