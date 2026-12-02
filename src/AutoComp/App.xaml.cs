@@ -14,11 +14,19 @@ public static class Program
         VelopackApp.Build().Run(); // muss zuerst laufen (Install-/Update-Hooks)
 
         // Nur eine Instanz: zwei Instanzen würden dieselben Dateien parallel komprimieren.
+        // Ein zweiter Start (Startmenü, Desktop) holt stattdessen das Fenster der laufenden Instanz hervor.
+        using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "AutoComp.ShowWindow");
         using var mutex = new Mutex(true, "AutoComp.SingleInstance", out bool first);
-        if (!first) return;
+        if (!first)
+        {
+            if (!Environment.GetCommandLineArgs().Contains("--tray")) showSignal.Set(); // Autostart soll nichts aufpoppen lassen
+            return;
+        }
 
         var app = new App();
         app.InitializeComponent();
+        ThreadPool.RegisterWaitForSingleObject(showSignal, (_, _) => app.Dispatcher.BeginInvoke(() =>
+            app.Windows.OfType<MainWindow>().FirstOrDefault()?.ShowFromTray()), null, Timeout.Infinite, executeOnlyOnce: false);
         app.Run();
     }
 }

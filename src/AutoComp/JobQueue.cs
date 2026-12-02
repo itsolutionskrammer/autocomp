@@ -39,33 +39,40 @@ public class JobQueue
         if (Directory.Exists(path))
         {
             Log.Info(Log.Queue, $"Ordner hinzugefügt ({source}): {path}");
-            foreach (var f in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories)) Add(f, source);
+            foreach (var f in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories)) AddFile(f, source);
             return;
         }
-        if (path.Contains(Encoder.TmpMarker, StringComparison.OrdinalIgnoreCase)) return; // eigene Zwischendateien, nicht loggen
+        AddFile(path, source);
+    }
+
+    /// <summary>Eingereihter Job oder null (ignoriert/schon drin).</summary>
+    Job? AddFile(string path, string source)
+    {
+        if (path.Contains(Encoder.TmpMarker, StringComparison.OrdinalIgnoreCase)) return null; // eigene Zwischendateien, nicht loggen
         if (_settings.ProfileFor(path) is null)
         {
             Log.Detail(Log.Queue, $"Ignoriert ({source}): kein Profil für diesen Container", path);
-            return;
+            return null;
         }
         lock (_produced)
             if (_produced.Contains(path))
             {
                 Log.Detail(Log.Queue, "Ignoriert: von AutoComp erzeugte Datei", path);
-                return;
+                return null;
             }
 
-        _ui.Invoke(() =>
+        return _ui.Invoke(() =>
         {
             if (Jobs.Any(j => !j.IsFinished && string.Equals(j.Input, path, StringComparison.OrdinalIgnoreCase)))
             {
                 Log.Detail(Log.Queue, "Bereits in der Warteschlange", path);
-                return;
+                return null;
             }
             var job = new Job(path);
             Jobs.Add(job);
             _channel.Writer.TryWrite(job);
             Log.Info(Log.Queue, $"Hinzugefügt ({source})", path);
+            return job;
         });
     }
 
@@ -123,29 +130,33 @@ public class JobQueue
     {
         Log.Info(Log.Watcher, "Scan der überwachten Ordner gestartet");
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        var files = _settings.Folders.Where(f => Directory.Exists(f.Path)).ToList()
-            .SelectMany(folder => Directory.EnumerateFiles(folder.Path, "*",
-                folder.Recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly))
-            .Where(f => !f.Contains(Encoder.TmpMarker, StringComparison.OrdinalIgnoreCase) && _settings.ProfileFor(f) is not null)
-            .ToList();
+        int files = 0, known = 0, probed = 0;
+        var added = new List<Job>();
+        // 1. Sofort einreihen (erscheint gleich in der Warteschlange) – nur aus der Datenbank bekannte Dateien nicht.
+        foreach (var folder in _settings.Folders.Where(f => Directory.Exists(f.Path)).ToList())
+            foreach (var f in Directory.EnumerateFiles(folder.Path, "*",
+                         folder.Recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly))
+            {
+                if (f.Contains(Encoder.TmpMarker, StringComparison.OrdinalIgnoreCase) || _settings.ProfileFor(f) is not { } profile) continue;
+                files++;
+                if (profile.ParsedTag() is { } tag && KnownFiles.IsTagged(f, tag)) { known++; continue; }
+                if (AddFile(f, Scan) is { } job) added.Add(job);
+            }
 
-        // Bereits komprimierte Dateien gar nicht erst einreihen: erst Datenbank, sonst ffprobe – parallel.
-        int known = 0, probed = 0;
-        var todo = new System.Collections.Concurrent.ConcurrentBag<string>();
-        await Parallel.ForEachAsync(files, new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (f, _) =>
+        // 2. Tags parallel vorab prüfen, während die Warteschlange schon läuft. Jede Datei wird genau einmal geprüft:
+        //    getaggt → still aus der Liste; nicht getaggt → der Encoder nutzt dasselbe Ergebnis.
+        await Parallel.ForEachAsync(added, new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (job, _) =>
         {
-            if (_settings.ProfileFor(f)?.ParsedTag() is { } tag)
-                try
-                {
-                    if (KnownFiles.IsTagged(f, tag)) { Interlocked.Increment(ref known); return; }
-                    if (await Encoder.HasTag(_settings, f, tag)) { KnownFiles.Remember(f, tag); Interlocked.Increment(ref probed); return; }
-                }
-                catch (Exception) { /* gesperrt, unlesbar, ffprobe fehlt … → die Warteschlange prüft und meldet es */ }
-            todo.Add(f);
+            if (_settings.ProfileFor(job.Input)?.ParsedTag() is not { } tag) return; // auch schon erledigte: Ergebnis liegt vor, kein neuer Aufruf
+            try { if (!await job.TagProbe(() => Encoder.HasTag(_settings, job.Input, tag))) return; }
+            catch (Exception) { return; } // gesperrt, unlesbar … → der Encoder meldet es
+            job.TryClaim(); // hat der Encoder den Job schon, überspringt er ihn mit demselben Ergebnis
+            KnownFiles.Remember(job.Input, tag);
+            Interlocked.Increment(ref probed);
+            _ui.BeginInvoke(() => Jobs.Remove(job)); // bereits komprimiert: nicht in der Liste stehen lassen
         });
-        foreach (var f in todo.Order()) Add(f, Scan);
-        Log.Info(Log.Watcher, $"Scan beendet in {sw.Elapsed.TotalSeconds:0.0} s: {files.Count} Videodateien, " +
-            $"{known + probed} bereits komprimiert ({known} aus der Datenbank), {todo.Count} eingereiht");
+        Log.Info(Log.Watcher, $"Scan beendet in {sw.Elapsed.TotalSeconds:0.0} s: {files} Videodateien, " +
+            $"{known + probed} bereits komprimiert ({known} aus der Datenbank), {added.Count - probed} zu komprimieren");
     });
 
     async Task Loop()
@@ -153,7 +164,7 @@ public class JobQueue
         await foreach (var job in _channel.Reader.ReadAllAsync())
         {
             while (_paused) await Task.Delay(500);
-            if (job.IsFinished) continue; // während des Wartens abgebrochen
+            if (job.IsFinished || !job.TryClaim()) continue; // abgebrochen oder vom Scan als „schon komprimiert“ entfernt
 
             var profile = _settings.ProfileFor(job.Input);
             if (profile is null) { job.Finish(JobState.Skipped, "Übersprungen: kein Profil"); continue; }

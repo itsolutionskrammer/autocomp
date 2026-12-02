@@ -71,7 +71,7 @@ public partial class MainWindow
         _tray.ShowBalloonTip(2000, "AutoComp", "Läuft im Hintergrund weiter.", Forms.ToolTipIcon.None);
     }
 
-    void ShowFromTray()
+    internal void ShowFromTray()
     {
         Show();
         WindowState = WindowState.Normal;

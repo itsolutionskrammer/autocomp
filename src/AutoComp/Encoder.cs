@@ -31,6 +31,29 @@ public class Job(string input) : Bindable
     public long InSize { get; set; }
     public long? OutSize { get; set; }
 
+    Task<bool>? _tagProbe;
+    /// <summary>Tag-Prüfung genau einmal pro Job – wer zuerst fragt (Scan oder Encoder), startet sie, der andere wartet aufs selbe Ergebnis.</summary>
+    public Task<bool> TagProbe(Func<Task<bool>> probe)
+    {
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (Interlocked.CompareExchange(ref _tagProbe, tcs.Task, null) is { } running) return running;
+        _ = Run();
+        return tcs.Task;
+
+        async Task Run()
+        {
+            try { tcs.SetResult(await probe()); }
+            catch (Exception ex)
+            {
+                Interlocked.CompareExchange(ref _tagProbe, null, tcs.Task); // Fehlschlag nicht merken – der nächste fragt neu
+                tcs.SetException(ex);
+            }
+        }
+    }
+    int _claimed;
+    /// <summary>Genau einer gewinnt: Encoder (startet den Job) oder Scan (entfernt ihn als bereits komprimiert).</summary>
+    public bool TryClaim() => Interlocked.Exchange(ref _claimed, 1) == 0;
+
     public bool IsFinished => State is JobState.Done or JobState.Skipped or JobState.Failed or JobState.Canceled;
 
     public void Finish(JobState state, string status)
@@ -140,7 +163,7 @@ public static partial class Encoder
         if (inSize < s.MinSizeMb * 1024 * 1024) { job.Finish(JobState.Skipped, "Übersprungen: kleiner als Mindestgröße"); return; }
 
         var tag = p.ParsedTag();
-        if (tag is { } t && await HasTag(s, input, t))
+        if (tag is { } t && await TagOnce(job, s, t))
         {
             KnownFiles.Remember(input, t);
             job.Finish(JobState.Skipped, "Übersprungen: bereits komprimiert (Tag vorhanden)");
@@ -226,9 +249,10 @@ public static partial class Encoder
 
     static async Task WaitUntilStable(string path, CancellationToken ct)
     {
+        // FileShare.Read: schlägt fehl, solange jemand schreibt – lässt aber Leser (ffprobe des Scans) zu.
         // Schnellweg für vorhandene Dateien (Scan): länger unverändert und exklusiv zu öffnen = fertig geschrieben.
         if (File.Exists(path) && File.GetLastWriteTimeUtc(path) < DateTime.UtcNow.AddSeconds(-10))
-            try { using var _ = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None); return; }
+            try { using var _ = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read); return; }
             catch (IOException) { /* wird noch geschrieben (z.B. Kopie mit altem Zeitstempel) */ }
 
         long last = -1;
@@ -238,7 +262,7 @@ public static partial class Encoder
             var size = new FileInfo(path).Length;
             if (size == last && size > 0)
             {
-                try { using var _ = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None); return; }
+                try { using var _ = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read); return; }
                 catch (IOException) { /* wird noch geschrieben */ }
             }
             last = size;
@@ -250,6 +274,13 @@ public static partial class Encoder
     {
         var output = await RunProcess(s.FfprobePath, $"-v error -show_entries format=duration -of default=nw=1:nk=1 {Q(file)}", null, default, file);
         return double.TryParse(output.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : 0;
+    }
+
+    /// <summary>Teilt die Prüfung mit dem Scan; ist dessen Prüfung fehlgeschlagen (z.B. Datei war noch unfertig), selbst neu prüfen.</summary>
+    static async Task<bool> TagOnce(Job job, Settings s, (string Key, string Value) tag)
+    {
+        try { return await job.TagProbe(() => HasTag(s, job.Input, tag)); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return await HasTag(s, job.Input, tag); }
     }
 
     public static async Task<bool> HasTag(Settings s, string file, (string Key, string Value) tag) =>
