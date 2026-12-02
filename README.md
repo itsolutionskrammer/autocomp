@@ -1,4 +1,4 @@
-# AutoComp
+﻿# AutoComp
 
 Komprimiert Videos automatisch mit HandBrakeCLI oder ffmpeg – mit Einstellungen pro Container, optionalem Metadaten-Tag und Umbenennung.
 
@@ -18,8 +18,7 @@ dotnet run --project src/AutoComp
 Einstellungen: `%AppData%\AutoComp\settings.json` · Werkzeuge: `%LocalAppData%\AutoComp\tools`
 
 ## Release
-1. In `src/AutoComp/MainWindow.xaml.cs` die Konstante `RepoUrl` auf dein GitHub-Repo setzen.
-2. Tag pushen: `git tag v1.0.1 && git push --tags` → der Workflow baut `AutoComp-win-Setup.exe` und veröffentlicht die Release.
+Tag pushen: `git tag v1.0.1 && git push --tags` → der Workflow baut `AutoComp-win-Setup.exe` und veröffentlicht die Release.
    Installierte Versionen finden das Update beim Start.
 
 Lokal: `dotnet publish src/AutoComp -c Release -r win-x64 --self-contained -o publish` und
