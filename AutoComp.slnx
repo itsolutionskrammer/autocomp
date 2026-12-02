@@ -1,0 +1,6 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AutoComp.Tests/AutoComp.Tests.csproj" />
+    <Project Path="src/AutoComp/AutoComp.csproj" />
+  </Folder>
+</Solution>
