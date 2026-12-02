@@ -5,7 +5,8 @@
                  xmlns:local="clr-namespace:AutoComp"
                  Title="AutoComp" Width="1100" Height="720" MinWidth="820" MinHeight="520"
                  ExtendsContentIntoTitleBar="True" WindowBackdropType="Mica" WindowCornerPreference="Round"
-                 WindowStartupLocation="CenterScreen" AllowDrop="True" Drop="OnDrop">
+                 WindowStartupLocation="CenterScreen" AllowDrop="True" Drop="OnDrop"
+                 Icon="pack://application:,,,/Assets/autocomp.ico">
     <ui:FluentWindow.Resources>
         <Style x:Key="Secondary" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -29,7 +30,9 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <ui:TitleBar Title="AutoComp – automatische Videokomprimierung" />
+        <ui:TitleBar Title="AutoComp – automatische Videokomprimierung">
+            <ui:TitleBar.Icon><ui:ImageIcon Source="pack://application:,,,/Assets/autocomp.ico" /></ui:TitleBar.Icon>
+        </ui:TitleBar>
 
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>

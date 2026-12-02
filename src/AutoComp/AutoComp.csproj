@@ -10,7 +10,12 @@
     <Version>1.0.0</Version>
     <Product>AutoComp</Product>
     <StartupObject>AutoComp.Program</StartupObject>
+    <ApplicationIcon>Assets\autocomp.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\autocomp.ico" /> <!-- für Fenster, Titelleiste und Tray -->
+  </ItemGroup>
 
   <ItemGroup>
     <Using Remove="System.Windows.Forms" />

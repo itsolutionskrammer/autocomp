@@ -44,7 +44,8 @@ public partial class MainWindow
 
         _tray = new Forms.NotifyIcon
         {
-            Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!),
+            // Kleine Variante aus der ICO statt der hochskalierten EXE-Grafik – scharf im Infobereich
+            Icon = new System.Drawing.Icon(Application.GetResourceStream(new Uri("pack://application:,,,/Assets/autocomp.ico")).Stream, Forms.SystemInformation.SmallIconSize),
             Text = "AutoComp",
             Visible = true,
             ContextMenuStrip = new Forms.ContextMenuStrip(),
