@@ -1,7 +1,10 @@
 ﻿using System.ComponentModel;
 using System.IO;
 using System.Windows;
+using System.Diagnostics;
 using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using Velopack;
 using Velopack.Sources;
@@ -19,6 +22,8 @@ public partial class MainWindow
     readonly UpdateManager _updates = new(new GithubSource(RepoUrl, null, false));
     UpdateInfo? _pendingUpdate;
     bool _exiting;
+    readonly ICollectionView _logView = CollectionViewSource.GetDefaultView(Log.Entries);
+    readonly DispatcherTimer _logSearchDelay = new() { Interval = TimeSpan.FromMilliseconds(300) };
 
     public MainWindow(Settings settings)
     {
@@ -48,6 +53,7 @@ public partial class MainWindow
         _tray.ContextMenuStrip.Items.Add("Beenden", null, (_, _) => Exit());
         _tray.DoubleClick += (_, _) => ShowFromTray();
 
+        InitLogPage();
         _queue.RestartWatchers();
         _ = CheckUpdates(silent: true);
     }
@@ -85,8 +91,9 @@ public partial class MainWindow
     void OnNavigate(object sender, SelectionChangedEventArgs e)
     {
         if (QueuePage is null) return; // während InitializeComponent
-        UIElement[] pages = [QueuePage, ProfilesPage, FoldersPage, SettingsPage];
+        UIElement[] pages = [QueuePage, ProfilesPage, FoldersPage, LogPage, SettingsPage];
         for (var i = 0; i < pages.Length; i++) pages[i].Visibility = i == Nav.SelectedIndex ? Visibility.Visible : Visibility.Collapsed;
+        if (LogPage.Visibility == Visibility.Visible) UpdateLogCount();
         _settings.Save();
         _queue.RestartWatchers();
     }
@@ -124,6 +131,58 @@ public partial class MainWindow
     {
         ProfileEditor.DataContext = ProfileList.SelectedItem;
         ProfileEditor.IsEnabled = ProfileList.SelectedItem is not null;
+        RefreshPresetUi();
+        UpdatePreview();
+    }
+
+    void OnEngineChanged(object sender, SelectionChangedEventArgs e) => UpdatePreview();
+
+    void RefreshPresetUi()
+    {
+        if (ProfileList.SelectedItem is not Profile p) return;
+        var has = p.PresetFile.Length > 0;
+        PresetChoice.Visibility = RemovePresetButton.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+        if (!has) return;
+        var names = HandBrakePreset.ReadFor(p).Select(x => x.Name).ToList();
+        PresetFileText.Text = names.Count > 0
+            ? $"Datei: {Path.GetFileName(p.PresetFile)} · {names.Count} Preset(s) – verwendet wird:"
+            : $"⚠ Preset-Datei fehlt oder ist ungültig: {p.PresetFile} – bitte neu importieren.";
+        PresetBox.ItemsSource = names;
+        PresetBox.SelectedItem = p.PresetName;
+        PresetBox.Visibility = names.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    void OnImportPreset(object sender, RoutedEventArgs e)
+    {
+        if (ProfileList.SelectedItem is not Profile p) return;
+        var gui = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "HandBrake");
+        var dlg = new OpenFileDialog
+        {
+            Title = "HandBrake-Preset (JSON) auswählen",
+            Filter = "HandBrake-Presets (*.json)|*.json|Alle Dateien|*.*",
+            InitialDirectory = Directory.Exists(gui) ? gui : "", // dort liegen auch die Presets der HandBrake-GUI (presets.json)
+        };
+        if (dlg.ShowDialog() != true) return;
+        try
+        {
+            HandBrakePreset.Import(p, dlg.FileName);
+            _settings.Save();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.Json.JsonException or UnauthorizedAccessException)
+        {
+            Log.Warn(Log.Settings, $"Import der Preset-Datei fehlgeschlagen: {dlg.FileName} – {ex.Message}");
+            MessageBox.Show($"Die Datei konnte nicht importiert werden:\n{ex.Message}", "HandBrake-Preset", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        RefreshPresetUi();
+        UpdatePreview();
+    }
+
+    void OnRemovePreset(object sender, RoutedEventArgs e)
+    {
+        if (ProfileList.SelectedItem is not Profile p) return;
+        p.PresetFile = p.PresetName = "";
+        _settings.Save();
+        RefreshPresetUi();
         UpdatePreview();
     }
 
@@ -132,11 +191,13 @@ public partial class MainWindow
         var p = new Profile { Engine = Engine.Ffmpeg, Args = "-c:v libx265 -crf 26 -c:a copy" };
         _settings.Profiles.Add(p);
         ProfileList.SelectedItem = p;
+        _settings.Save();
     }
 
     void OnDeleteProfile(object sender, RoutedEventArgs e)
     {
         if (ProfileList.SelectedItem is Profile p) _settings.Profiles.Remove(p);
+        _settings.Save();
     }
 
     void OnPatternChanged(object sender, TextChangedEventArgs e) => UpdatePreview();
@@ -147,7 +208,9 @@ public partial class MainWindow
         PatternPreview.Text = $"Beispiel: Urlaub.{p.Extensions.Split(',')[0].Trim()} → {Encoder.OutputName(p.RenamePattern, "Urlaub.mkv", p.Name, DateTime.Now)}.{p.OutputExtension.TrimStart('.')}"
                               + "   ·   Platzhalter: {name} {ext} {date} {profile}";
         ArgsHint.Text = p.Engine == Engine.HandBrake
-            ? "HandBrakeCLI-Optionen, z.B. --preset \"Fast 1080p30\" oder -e x265 -q 24 --all-audio. Ein-/Ausgabe setzt AutoComp."
+            ? Encoder.UsesPresetFile(p)
+                ? $"Zusätzliche HandBrakeCLI-Optionen zum Preset „{p.PresetName}“ (optional), z.B. -q 22. Ein-/Ausgabe setzt AutoComp."
+                : "HandBrakeCLI-Optionen, z.B. --preset \"Fast 1080p30\" oder -e x265 -q 24 --all-audio. Ein-/Ausgabe setzt AutoComp."
             : "ffmpeg-Optionen zwischen Ein- und Ausgabe, z.B. -c:v libx265 -crf 26 -c:a copy. Ein-/Ausgabe setzt AutoComp.";
     }
 
@@ -158,12 +221,14 @@ public partial class MainWindow
         var dlg = new OpenFolderDialog { Title = "Zu überwachenden Ordner wählen" };
         if (dlg.ShowDialog() == true && _settings.Folders.All(f => !f.Path.Equals(dlg.FolderName, StringComparison.OrdinalIgnoreCase)))
             _settings.Folders.Add(new WatchFolder { Path = dlg.FolderName });
+        _settings.Save();
         _queue.RestartWatchers();
     }
 
     void OnRemoveFolder(object sender, RoutedEventArgs e)
     {
         _settings.Folders.Remove((WatchFolder)((FrameworkElement)sender).DataContext);
+        _settings.Save();
         _queue.RestartWatchers();
     }
 
@@ -223,13 +288,24 @@ public partial class MainWindow
         try
         {
             UpdateStatus.Text = "Suche …";
+            Log.Detail(Log.Update, $"Suche nach Updates ({RepoUrl})");
             _pendingUpdate = await _updates.CheckForUpdatesAsync();
-            if (_pendingUpdate is null) { UpdateStatus.Text = "AutoComp ist aktuell."; return; }
+            if (_pendingUpdate is null)
+            {
+                UpdateStatus.Text = "AutoComp ist aktuell.";
+                Log.Info(Log.Update, $"Keine neuere Version gefunden (installiert: {_updates.CurrentVersion})");
+                return;
+            }
             UpdateStatus.Text = $"Version {_pendingUpdate.TargetFullRelease.Version} verfügbar.";
-            UpdateBar.Message = $"Version {_pendingUpdate.TargetFullRelease.Version} ist verfügbar.";
-            UpdateBar.IsOpen = true;
+            Log.Info(Log.Update, $"Update verfügbar: {_updates.CurrentVersion} → {_pendingUpdate.TargetFullRelease.Version}");
+            UpdateText.Text = $"Update verfügbar: Version {_pendingUpdate.TargetFullRelease.Version}";
+            UpdateBar.Visibility = Visibility.Visible;
         }
-        catch (Exception ex) { UpdateStatus.Text = silent ? "" : "Update-Prüfung fehlgeschlagen: " + ex.Message; }
+        catch (Exception ex)
+        {
+            UpdateStatus.Text = silent ? "" : "Update-Prüfung fehlgeschlagen: " + ex.Message;
+            Log.Warn(Log.Update, "Update-Prüfung fehlgeschlagen: " + ex.Message);
+        }
     }
 
     async void OnApplyUpdate(object sender, RoutedEventArgs e)
@@ -240,13 +316,91 @@ public partial class MainWindow
             return;
         try
         {
-            UpdateBar.Message = "Lade Update …";
-            await _updates.DownloadUpdatesAsync(_pendingUpdate, p => Dispatcher.Invoke(() => UpdateBar.Message = $"Lade Update … {p} %"));
+            ApplyUpdateButton.IsEnabled = false;
+            UpdateText.Text = "Lade Update …";
+            Log.Info(Log.Update, $"Lade Version {_pendingUpdate.TargetFullRelease.Version} herunter");
+            await _updates.DownloadUpdatesAsync(_pendingUpdate, p => Dispatcher.Invoke(() => UpdateText.Text = $"Lade Update … {p} %"));
             foreach (var j in _queue.Jobs) j.Cts.Cancel();
             _settings.Save();
             _tray.Dispose();
+            Log.Info(Log.Update, $"Installiere Version {_pendingUpdate.TargetFullRelease.Version} und starte neu");
             _updates.ApplyUpdatesAndRestart(_pendingUpdate);
         }
-        catch (Exception ex) { UpdateBar.Message = "Update fehlgeschlagen: " + ex.Message; }
+        catch (Exception ex)
+        {
+            Log.Error(Log.Update, "Update fehlgeschlagen: " + ex.Message);
+            UpdateText.Text = "Update fehlgeschlagen: " + ex.Message;
+            ApplyUpdateButton.IsEnabled = true;
+        }
+    }
+
+    void OnDismissUpdate(object sender, RoutedEventArgs e) => UpdateBar.Visibility = Visibility.Collapsed;
+
+    // ---------- Protokoll ----------
+
+    void InitLogPage()
+    {
+        LogAreaBox.ItemsSource = new[] { "Alle Bereiche" }.Concat(Log.Areas).ToList();
+        LogAreaBox.SelectedIndex = 0;
+        LogGrid.ItemsSource = _logView;
+        _logView.Filter = o => LogMatches((LogEntry)o);
+        _logSearchDelay.Tick += (_, _) => { _logSearchDelay.Stop(); RefreshLog(); };
+        Log.Entries.CollectionChanged += (_, _) => { if (LogPage.Visibility == Visibility.Visible) UpdateLogCount(); };
+        RefreshLog();
+    }
+
+    bool LogMatches(LogEntry e)
+    {
+        if ((int)e.Level < LogLevelBox.SelectedIndex) return false; // Index = Mindest-Stufe
+        if (LogAreaBox.SelectedIndex > 0 && e.Area != (string)LogAreaBox.SelectedItem) return false;
+        var since = LogPeriodBox.SelectedIndex switch { 0 => DateTime.Today, 1 => DateTime.Today.AddDays(-6), _ => DateTime.MinValue };
+        if (e.Time < since) return false;
+        var q = LogSearch.Text.Trim();
+        return q.Length == 0
+               || e.Message.Contains(q, StringComparison.OrdinalIgnoreCase)
+               || (e.File?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false);
+    }
+
+    void OnLogFilterChanged(object sender, RoutedEventArgs e)
+    {
+        if (LogGrid is null) return; // während InitializeComponent
+        _logSearchDelay.Stop();
+        if (sender == LogSearch) _logSearchDelay.Start(); // beim Tippen kurz warten
+        else RefreshLog();
+    }
+
+    void RefreshLog()
+    {
+        _logView.Refresh();
+        UpdateLogCount();
+    }
+
+    void UpdateLogCount() => LogCount.Text = $"{LogGrid.Items.Count} von {Log.Entries.Count} Einträgen";
+
+    void OnLogSelected(object sender, SelectionChangedEventArgs e) =>
+        LogDetail.Text = LogGrid.SelectedItem is LogEntry l
+            ? $"{l.Time:dd.MM.yyyy HH:mm:ss}  ·  {l.Level}  ·  {l.Area}" + (l.File is null ? "" : $"\nDatei: {l.File}") + $"\n\n{l.Message}"
+            : "";
+
+    void OnLogReset(object sender, RoutedEventArgs e)
+    {
+        LogSearch.Text = "";
+        LogLevelBox.SelectedIndex = 1;
+        LogAreaBox.SelectedIndex = 0;
+        LogPeriodBox.SelectedIndex = 1;
+        RefreshLog();
+    }
+
+    void OnOpenLogFolder(object sender, RoutedEventArgs e) => Process.Start("explorer.exe", Log.Dir);
+
+    void OnShowJobLog(object sender, RoutedEventArgs e)
+    {
+        var job = (Job)((FrameworkElement)sender).DataContext;
+        LogSearch.Text = job.Input;
+        LogLevelBox.SelectedIndex = 0; // bei einer einzelnen Datei auch Details zeigen
+        LogAreaBox.SelectedIndex = 0;
+        LogPeriodBox.SelectedIndex = 2;
+        Nav.SelectedIndex = 3;
+        RefreshLog();
     }
 }

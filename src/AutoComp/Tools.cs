@@ -22,6 +22,18 @@ public static class Tools
     /// <summary>Lädt beide Tools herunter und trägt die Pfade in die Einstellungen ein.</summary>
     public static async Task DownloadAll(Settings s, IProgress<string> status)
     {
+        Log.Info(Log.Tools, "Download von HandBrakeCLI und ffmpeg gestartet");
+        try { await DownloadAllCore(s, status); }
+        catch (Exception ex)
+        {
+            Log.Error(Log.Tools, "Download fehlgeschlagen: " + ex.Message);
+            throw;
+        }
+        Log.Info(Log.Tools, $"Werkzeuge installiert: {s.HandBrakePath}, {s.FfmpegPath}");
+    }
+
+    static async Task DownloadAllCore(Settings s, IProgress<string> status)
+    {
         status.Report("Suche aktuelle HandBrakeCLI-Version …");
         using (var doc = JsonDocument.Parse(await Http.GetStringAsync(HandBrakeApi)))
         {
@@ -40,6 +52,7 @@ public static class Tools
 
     static async Task DownloadZip(string url, string folder, string label, IProgress<string> status)
     {
+        Log.Detail(Log.Tools, $"Lade {label} von {url}");
         var zip = Path.Combine(Path.GetTempPath(), $"autocomp-{folder}.zip");
         using (var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
         {

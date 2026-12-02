@@ -22,4 +22,4 @@ Tag pushen: `git tag v1.0.1 && git push --tags` → der Workflow baut `AutoComp-
    Installierte Versionen finden das Update beim Start.
 
 Lokal: `dotnet publish src/AutoComp -c Release -r win-x64 --self-contained -o publish` und
-`dotnet vpk pack -u AutoComp -v 1.0.0 -p publish -e AutoComp.exe -o releases`.
+`dotnet vpk pack -u AutoComp -v 1.0.0 -p publish -e AutoComp.exe --shortcuts Desktop,StartMenuRoot -o releases`.

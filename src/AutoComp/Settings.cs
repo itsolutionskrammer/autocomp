@@ -41,6 +41,10 @@ public class Profile : Bindable
     public string Tag { get => _tag; set => Set(ref _tag, value); }
     /// <summary>Platzhalter: {name} {ext} {date} {profile}. Leer = {name}.</summary>
     public string RenamePattern { get => _renamePattern; set => Set(ref _renamePattern, value); }
+    /// <summary>Importierte HandBrake-Preset-Datei (Kopie unter %AppData%\AutoComp\presets); leer = keine.</summary>
+    public string PresetFile { get => _presetFile; set => Set(ref _presetFile, value); }
+    public string PresetName { get => _presetName; set => Set(ref _presetName, value); }
+    string _presetFile = "", _presetName = "";
 
     public bool Matches(string path)
     {
@@ -91,23 +95,73 @@ public class Settings
     public static Settings Load(out bool firstRun)
     {
         firstRun = !File.Exists(FilePath);
-        if (firstRun) return Defaults();
-        try { return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath), Json) ?? Defaults(); }
-        catch (JsonException)
+        Settings s;
+        if (firstRun) s = Defaults();
+        else
         {
-            // Kaputte Datei nicht stillschweigend überschreiben: sichern, dann mit Standardwerten weiter.
-            File.Copy(FilePath, FilePath + ".bak", true);
-            return Defaults();
+            try { s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath), Json) ?? Defaults(); }
+            catch (JsonException ex)
+            {
+                // Kaputte Datei nicht stillschweigend überschreiben: sichern, dann mit Standardwerten weiter.
+                File.Copy(FilePath, FilePath + ".bak", true);
+                Log.Warn(Log.Settings, $"settings.json unlesbar ({ex.Message}) – gesichert als settings.json.bak, Standardwerte geladen.");
+                s = Defaults();
+            }
         }
+        s.Changes(); // Ausgangsstand für das Änderungsprotokoll
+        return s;
     }
 
     public void Save()
     {
+        foreach (var change in Changes()) Log.Info(Log.Settings, change);
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
         var tmp = FilePath + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json));
         File.Move(tmp, FilePath, true);
     }
+
+    // ---------- Änderungsprotokoll ----------
+
+    record Snapshot(string Kind, string Name, Dictionary<string, string> Values);
+    Dictionary<object, Snapshot>? _snapshot;
+
+    static readonly Dictionary<string, string> Labels = new()
+    {
+        ["OutputFolder"] = "Ausgabeordner", ["DeleteOriginal"] = "Original in Papierkorb", ["DiscardIfLarger"] = "Größeres Ergebnis verwerfen",
+        ["MinSizeMb"] = "Mindestgröße (MB)", ["HandBrakePath"] = "HandBrakeCLI-Pfad", ["FfmpegPath"] = "ffmpeg-Pfad", ["Theme"] = "Design",
+        ["Extensions"] = "Container", ["Engine"] = "Werkzeug", ["Args"] = "Argumente", ["OutputExtension"] = "Ausgabe-Container",
+        ["RenamePattern"] = "Umbenennung", ["PresetFile"] = "HandBrake-Preset-Datei", ["PresetName"] = "HandBrake-Preset",["Recursive"] = "Unterordner", ["Path"] = "Pfad",
+    };
+
+    /// <summary>Beschreibt alle Änderungen seit dem letzten Aufruf (erster Aufruf: nur Ausgangsstand merken).</summary>
+    public List<string> Changes()
+    {
+        var now = new Dictionary<object, Snapshot>(ReferenceEqualityComparer.Instance) { [this] = Snap(this, "Einstellung", "") };
+        foreach (var p in Profiles) now[p] = Snap(p, "Profil", p.Name);
+        foreach (var f in Folders) now[f] = Snap(f, "Überwachter Ordner", f.Path);
+
+        var changes = new List<string>();
+        if (_snapshot is not null)
+        {
+            foreach (var (obj, cur) in now)
+            {
+                if (!_snapshot.TryGetValue(obj, out var old)) { changes.Add($"{cur.Kind} hinzugefügt: {cur.Name}"); continue; }
+                foreach (var (key, value) in cur.Values)
+                    if (old.Values[key] != value)
+                        changes.Add((cur.Kind == "Einstellung" ? "" : $"{cur.Kind} „{cur.Name}“ – ")
+                                    + $"{Labels.GetValueOrDefault(key, key)}: „{old.Values[key]}“ → „{value}“");
+            }
+            foreach (var (obj, old) in _snapshot)
+                if (!now.ContainsKey(obj)) changes.Add($"{old.Kind} entfernt: {old.Name}");
+        }
+        _snapshot = now;
+        return changes;
+    }
+
+    static Snapshot Snap(object o, string kind, string name) => new(kind, name, o.GetType().GetProperties()
+        .Where(p => p.CanWrite && (p.PropertyType == typeof(string) || p.PropertyType.IsValueType))
+        .ToDictionary(p => p.Name, p => Convert.ToString(p.GetValue(o), System.Globalization.CultureInfo.InvariantCulture) ?? ""));
 
     static Settings Defaults()
     {

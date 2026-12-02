@@ -57,6 +57,55 @@ public class EncoderTests
     }
 
     [Fact]
+    public void Settings_Changes_DescribesEdits()
+    {
+        var s = new Settings();
+        var p = new Profile { Name = "A", Args = "-crf 23" };
+        s.Profiles.Add(p);
+        Assert.Empty(s.Changes()); // erster Aufruf: nur Ausgangsstand
+
+        p.Args = "-crf 28";
+        s.MinSizeMb = 5;
+        s.Folders.Add(new WatchFolder { Path = @"D:\in" });
+        var changes = s.Changes();
+        Assert.Contains("Profil „A“ – Argumente: „-crf 23“ → „-crf 28“", changes);
+        Assert.Contains("Mindestgröße (MB): „1“ → „5“", changes);
+        Assert.Contains(@"Überwachter Ordner hinzugefügt: D:\in", changes);
+
+        s.Profiles.Remove(p);
+        Assert.Equal(["Profil entfernt: A"], s.Changes());
+        Assert.Empty(s.Changes()); // nichts geändert → nichts gemeldet
+    }
+
+    [Fact]
+    public void HandBrakePreset_ParsesNestedFoldersAndFormat()
+    {
+        const string json = """
+            { "PresetList": [
+                { "Folder": true, "PresetName": "Meine", "ChildrenArray": [
+                    { "PresetName": "Serie H.265", "FileFormat": "av_mkv" },
+                    { "PresetName": "Handy", "FileFormat": "av_mp4" } ] },
+                { "PresetName": "Ohne Format" } ],
+              "VersionMajor": 61 }
+            """;
+        Assert.Equal(
+            [new("Serie H.265", "mkv"), new("Handy", "mp4"), new HandBrakePreset.Entry("Ohne Format", null)],
+            HandBrakePreset.Parse(json));
+        Assert.Throws<InvalidDataException>(() => HandBrakePreset.Parse("""{ "foo": 1 }"""));
+    }
+
+    [Fact]
+    public void HandBrakePreset_ArgsUsePresetFileAndDropConflictingPreset()
+    {
+        var p = new Profile { Engine = Engine.HandBrake, PresetFile = @"C:\p\x.json", PresetName = "Serie H.265", Args = "-q 22", OutputExtension = "mkv" };
+        Assert.Equal("-i \"a.mkv\" -o \"b.mkv\" --preset-import-file \"C:\\p\\x.json\" --preset \"Serie H.265\" -q 22 --format av_mkv",
+            Encoder.EncodeArgs(p, "a.mkv", "b.mkv"));
+
+        Assert.Equal("--all-audio  -q 20", HandBrakePreset.RemovePresetArgs("--preset \"Fast 1080p30\" --all-audio -Z Fast -q 20"));
+        Assert.Equal("--preset-import-file x.json", HandBrakePreset.RemovePresetArgs("--preset-import-file x.json"));
+    }
+
+    [Fact]
     public void Tag_Parsing()
     {
         Assert.Equal(("comment", "autocomp"), new Profile { Tag = "comment = autocomp" }.ParsedTag());

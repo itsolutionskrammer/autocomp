@@ -31,6 +31,8 @@ public class Job(string input) : Bindable
         State = state;
         Status = status;
         if (state == JobState.Done) Progress = 100;
+        Log.Write(state switch { JobState.Failed => LogLevel.Fehler, JobState.Canceled => LogLevel.Warnung, _ => LogLevel.Info },
+            Log.Queue, status, Input);
     }
 }
 
@@ -54,7 +56,13 @@ public static partial class Encoder
 
     public static string EncodeArgs(Profile p, string input, string output) => p.Engine switch
     {
-        Engine.HandBrake => $"-i {Q(input)} -o {Q(output)} {p.Args}{HandBrakeFormat(p.OutputExtension)}",
+        Engine.HandBrake => string.Join(" ", new[]
+        {
+            $"-i {Q(input)} -o {Q(output)}",
+            UsesPresetFile(p) ? $"--preset-import-file {Q(p.PresetFile)} --preset {Q(p.PresetName)}" : "",
+            p.Args.Trim(), // nach dem Preset: zusätzliche Optionen überschreiben einzelne Preset-Werte
+            HandBrakeFormat(p.OutputExtension),
+        }.Where(s => s.Length > 0)),
         _ => $"-hide_banner -nostdin -y -i {Q(input)} {p.Args} -progress pipe:1 -nostats {Q(output)}",
     };
 
@@ -81,13 +89,16 @@ public static partial class Encoder
     [GeneratedRegex(@"Encoding:.*?(\d+(?:[.,]\d+)?) %")]
     private static partial Regex HandBrakeProgress();
 
+    public static bool UsesPresetFile(Profile p) =>
+        p.Engine == Engine.HandBrake && p.PresetFile.Length > 0 && p.PresetName.Length > 0;
+
     static string Q(string s) => "\"" + s.Replace("\"", "") + "\"";
 
     static string HandBrakeFormat(string ext) => ext.TrimStart('.').ToLowerInvariant() switch
     {
-        "mkv" => " --format av_mkv",
-        "mp4" or "m4v" => " --format av_mp4",
-        "webm" => " --format av_webm",
+        "mkv" => "--format av_mkv",
+        "mp4" or "m4v" => "--format av_mp4",
+        "webm" => "--format av_webm",
         _ => "",
     };
 
@@ -100,8 +111,12 @@ public static partial class Encoder
         var exe = p.Engine == Engine.HandBrake ? s.HandBrakePath : s.FfmpegPath;
         if (!File.Exists(exe)) throw new FileNotFoundException($"{p.Engine} nicht gefunden – Pfad in den Einstellungen prüfen.");
         if (!File.Exists(s.FfprobePath)) throw new FileNotFoundException("ffprobe.exe nicht gefunden (muss neben ffmpeg.exe liegen).");
+        if (UsesPresetFile(p) && !File.Exists(p.PresetFile))
+            throw new FileNotFoundException($"HandBrake-Preset-Datei fehlt: {p.PresetFile} – im Profil „{p.Name}“ neu importieren.");
+        Log.Info(Log.Encoder, $"Start mit Profil „{p.Name}“ ({p.Engine})", input);
 
         job.Status = "Warte bis Datei vollständig ist …";
+        Log.Detail(Log.Encoder, "Warte, bis die Datei vollständig geschrieben ist", input);
         await WaitUntilStable(input, ct);
 
         var inSize = new FileInfo(input).Length;
@@ -130,7 +145,7 @@ public static partial class Encoder
             {
                 var pct = p.Engine == Engine.HandBrake ? ParseHandBrakeProgress(line) : ParseFfmpegProgress(line, inDuration);
                 if (pct is { } v) job.Progress = v;
-            }, ct);
+            }, ct, input);
             if (!File.Exists(tmpEncode)) throw new IOException("Encoder hat keine Ausgabedatei erzeugt.\n" + log);
 
             var result = tmpEncode;
@@ -138,7 +153,8 @@ public static partial class Encoder
             {
                 // tmpEncode bleibt bis finally liegen und wird dort entfernt.
                 job.Status = "Setze Tag …";
-                await RunProcess(s.FfmpegPath, TagArgs(tmpEncode, tmpTagged, tg.Key, tg.Value), null, ct);
+                await RunProcess(s.FfmpegPath, TagArgs(tmpEncode, tmpTagged, tg.Key, tg.Value), null, ct, input);
+                Log.Info(Log.Encoder, $"Tag gesetzt: {tg.Key}={tg.Value}", input);
                 result = tmpTagged;
             }
 
@@ -148,6 +164,7 @@ public static partial class Encoder
 
             var outSize = new FileInfo(result).Length;
             job.Detail = $"{Mb(inSize)} → {Mb(outSize)} ({100.0 * outSize / inSize:0}%)";
+            Log.Info(Log.Encoder, $"Größe: {job.Detail}, Dauer {outDuration:0.0}s", input);
             if (s.DiscardIfLarger && outSize >= inSize)
             {
                 job.Finish(JobState.Skipped, "Verworfen: Ergebnis nicht kleiner als Original");
@@ -156,6 +173,8 @@ public static partial class Encoder
 
             var final = Path.Combine(dir, $"{name}.{ext}");
             var recycle = s.DeleteOriginal && OnFixedDrive(input);
+            if (s.DeleteOriginal && !recycle)
+                Log.Warn(Log.Encoder, "Original bleibt erhalten: Netz-/Wechsellaufwerk ohne Papierkorb.", input);
             var replacesInput = string.Equals(Path.GetFullPath(final), Path.GetFullPath(input), StringComparison.OrdinalIgnoreCase);
             if (File.Exists(final) && !(recycle && replacesInput)) final = Unique(final);
 
@@ -164,6 +183,7 @@ public static partial class Encoder
             markProduced(final);
             if (recycle && replacesInput) Recycle(input);
             File.Move(result, final);
+            Log.Info(Log.Encoder, $"Gespeichert als {final}", input);
             if (recycle && !replacesInput) Recycle(input);
 
             job.Finish(JobState.Done, recycle ? $"Fertig → {Path.GetFileName(final)} (Original im Papierkorb)" : $"Fertig → {Path.GetFileName(final)}");
@@ -195,13 +215,13 @@ public static partial class Encoder
 
     static async Task<double> Duration(Settings s, string file)
     {
-        var output = await RunProcess(s.FfprobePath, $"-v error -show_entries format=duration -of default=nw=1:nk=1 {Q(file)}", null, default);
+        var output = await RunProcess(s.FfprobePath, $"-v error -show_entries format=duration -of default=nw=1:nk=1 {Q(file)}", null, default, file);
         return double.TryParse(output.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : 0;
     }
 
     static async Task<string?> ReadTag(Settings s, string file, string key)
     {
-        var output = await RunProcess(s.FfprobePath, $"-v error -show_entries format_tags -of default=nw=1 {Q(file)}", null, default);
+        var output = await RunProcess(s.FfprobePath, $"-v error -show_entries format_tags -of default=nw=1 {Q(file)}", null, default, file);
         foreach (var line in output.Split('\n', StringSplitOptions.TrimEntries))
         {
             var kv = line.StartsWith("TAG:") ? line[4..] : line;
@@ -212,7 +232,7 @@ public static partial class Encoder
     }
 
     /// <summary>Startet ein Tool, liefert stdout+stderr. Wirft bei Exitcode ≠ 0.</summary>
-    static async Task<string> RunProcess(string exe, string args, Action<string>? onLine, CancellationToken ct)
+    static async Task<string> RunProcess(string exe, string args, Action<string>? onLine, CancellationToken ct, string? file = null)
     {
         var psi = new ProcessStartInfo(exe, args)
         {
@@ -220,9 +240,10 @@ public static partial class Encoder
             RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
         };
+        Log.Detail(Log.Encoder, $"Starte: {Path.GetFileName(exe)} {args}", file);
         using var proc = new Process { StartInfo = psi };
         var log = new StringBuilder();
-        var tail = new Queue<string>(); // für Fehlermeldungen nur die letzten Zeilen
+        var tail = new Queue<string>(); // letzte Zeilen für Fehlermeldung + Protokoll
         void Handle(string? line)
         {
             if (line is null) return;
@@ -231,7 +252,7 @@ public static partial class Encoder
             {
                 log.AppendLine(line);
                 tail.Enqueue(line);
-                if (tail.Count > 15) tail.Dequeue();
+                if (tail.Count > 300) tail.Dequeue();
             }
         }
         proc.OutputDataReceived += (_, e) => Handle(e.Data);
@@ -248,7 +269,13 @@ public static partial class Encoder
             throw;
         }
         if (proc.ExitCode != 0)
-            throw new IOException($"{Path.GetFileName(exe)} beendet mit Code {proc.ExitCode}:\n" + string.Join("\n", tail));
+        {
+            Log.Detail(Log.Encoder, $"Ausgabe von {Path.GetFileName(exe)} (letzte {tail.Count} Zeilen):\n" + string.Join("\n", tail), file);
+            // Grund in die erste Zeile: Liste und Protokoll-Tabelle zeigen nur diese.
+            var reason = tail.LastOrDefault(l => !string.IsNullOrWhiteSpace(l))?.Trim() ?? "keine Ausgabe";
+            if (file is not null) reason = reason.Replace(file + ": ", ""); // ffprobe/ffmpeg stellen den Pfad voran
+            throw new IOException($"{Path.GetFileName(exe)} beendet mit Code {proc.ExitCode}: {reason}\n" + string.Join("\n", tail.TakeLast(15)));
+        }
         return log.ToString();
     }
 
@@ -259,8 +286,11 @@ public static partial class Encoder
         return root is { Length: > 0 } && !root.StartsWith(@"\\") && new DriveInfo(root).DriveType == DriveType.Fixed;
     }
 
-    static void Recycle(string path) =>
+    static void Recycle(string path)
+    {
         FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+        Log.Info(Log.Encoder, "Original in den Papierkorb verschoben", path);
+    }
 
     static string Unique(string path)
     {

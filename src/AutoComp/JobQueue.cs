@@ -8,8 +8,15 @@ namespace AutoComp;
 /// <summary>Warteschlange (ein Job gleichzeitig) + Überwachung der Eingangsordner.</summary>
 public class JobQueue
 {
+    public const string Manual = "manuell", Watched = "Überwachung", Scan = "Scan";
+
     public ObservableCollection<Job> Jobs { get; } = [];
-    public bool Paused { get; set; }
+
+    public bool Paused
+    {
+        get => _paused;
+        set { _paused = value; Log.Info(Log.Queue, value ? "Warteschlange pausiert" : "Warteschlange fortgesetzt"); }
+    }
 
     readonly Settings _settings;
     readonly Dispatcher _ui = Dispatcher.CurrentDispatcher;
@@ -17,6 +24,8 @@ public class JobQueue
     readonly List<FileSystemWatcher> _watchers = [];
     // Von uns erzeugte Dateien – sonst würde die Überwachung sie erneut komprimieren.
     readonly HashSet<string> _produced = new(StringComparer.OrdinalIgnoreCase);
+    string? _watchSignature;
+    bool _paused;
 
     public JobQueue(Settings settings)
     {
@@ -25,69 +34,110 @@ public class JobQueue
     }
 
     /// <summary>Datei oder Ordner (rekursiv) einreihen; Dateien ohne passendes Profil werden ignoriert.</summary>
-    public void Add(string path)
+    public void Add(string path, string source = Manual)
     {
         if (Directory.Exists(path))
         {
-            foreach (var f in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories)) Add(f);
+            Log.Info(Log.Queue, $"Ordner hinzugefügt ({source}): {path}");
+            foreach (var f in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories)) Add(f, source);
             return;
         }
-        if (path.Contains(Encoder.TmpMarker, StringComparison.OrdinalIgnoreCase) || _settings.ProfileFor(path) is null) return;
-        lock (_produced) if (_produced.Contains(path)) return;
+        if (path.Contains(Encoder.TmpMarker, StringComparison.OrdinalIgnoreCase)) return; // eigene Zwischendateien, nicht loggen
+        if (_settings.ProfileFor(path) is null)
+        {
+            Log.Detail(Log.Queue, $"Ignoriert ({source}): kein Profil für diesen Container", path);
+            return;
+        }
+        lock (_produced)
+            if (_produced.Contains(path))
+            {
+                Log.Detail(Log.Queue, "Ignoriert: von AutoComp erzeugte Datei", path);
+                return;
+            }
 
         _ui.Invoke(() =>
         {
-            if (Jobs.Any(j => !j.IsFinished && string.Equals(j.Input, path, StringComparison.OrdinalIgnoreCase))) return;
+            if (Jobs.Any(j => !j.IsFinished && string.Equals(j.Input, path, StringComparison.OrdinalIgnoreCase)))
+            {
+                Log.Detail(Log.Queue, "Bereits in der Warteschlange", path);
+                return;
+            }
             var job = new Job(path);
             Jobs.Add(job);
             _channel.Writer.TryWrite(job);
+            Log.Info(Log.Queue, $"Hinzugefügt ({source})", path);
         });
     }
 
     public void Cancel(Job job)
     {
+        Log.Info(Log.Queue, "Abbruch angefordert", job.Input);
         job.Cts.Cancel();
         if (job.State == JobState.Waiting) job.Finish(JobState.Canceled, "Abgebrochen");
     }
 
     public void ClearFinished()
     {
-        foreach (var j in Jobs.Where(j => j.IsFinished).ToList()) Jobs.Remove(j);
+        var done = Jobs.Where(j => j.IsFinished).ToList();
+        foreach (var j in done) Jobs.Remove(j);
+        Log.Detail(Log.Queue, $"{done.Count} erledigte Einträge aus der Liste entfernt");
     }
 
     public void RestartWatchers()
     {
         foreach (var w in _watchers) w.Dispose();
         _watchers.Clear();
-        foreach (var folder in _settings.Folders.Where(f => Directory.Exists(f.Path)))
+
+        var signature = string.Join("|", _settings.Folders.Select(f => $"{f.Path}:{f.Recursive}:{Directory.Exists(f.Path)}"));
+        var changed = signature != _watchSignature; // nur bei Änderung loggen – wird bei jedem Seitenwechsel aufgerufen
+        _watchSignature = signature;
+
+        foreach (var folder in _settings.Folders)
         {
+            if (!Directory.Exists(folder.Path))
+            {
+                if (changed) Log.Warn(Log.Watcher, $"Ordner nicht gefunden, wird nicht überwacht: {folder.Path}");
+                continue;
+            }
             var w = new FileSystemWatcher(folder.Path)
             {
                 IncludeSubdirectories = folder.Recursive,
                 NotifyFilter = NotifyFilters.FileName,
                 InternalBufferSize = 64 * 1024,
             };
-            w.Created += (_, e) => Add(e.FullPath);
-            w.Renamed += (_, e) => Add(e.FullPath);
+            w.Created += (_, e) => Add(e.FullPath, Watched);
+            w.Renamed += (_, e) => Add(e.FullPath, Watched);
+            w.Error += (_, e) => Log.Error(Log.Watcher,
+                $"Überwachung von {folder.Path} gestört: {e.GetException().Message} – ggf. „Ordner jetzt scannen“ ausführen.");
             w.EnableRaisingEvents = true;
             _watchers.Add(w);
         }
+        if (changed)
+            Log.Info(Log.Watcher, _watchers.Count == 0
+                ? "Keine Ordner überwacht"
+                : "Überwache: " + string.Join(", ", _watchers.Select(w => w.Path + (w.IncludeSubdirectories ? " (mit Unterordnern)" : ""))));
     }
 
     /// <summary>Bereits vorhandene Dateien in den überwachten Ordnern einreihen (bereits getaggte werden übersprungen).</summary>
     public Task ScanFolders() => Task.Run(() =>
     {
+        Log.Info(Log.Watcher, "Scan der überwachten Ordner gestartet");
+        var count = 0;
         foreach (var folder in _settings.Folders.Where(f => Directory.Exists(f.Path)).ToList())
             foreach (var f in Directory.EnumerateFiles(folder.Path, "*",
                          folder.Recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly))
-                Add(f);
+            {
+                count++;
+                Add(f, Scan);
+            }
+        Log.Info(Log.Watcher, $"Scan beendet: {count} Dateien geprüft");
     });
 
     async Task Loop()
     {
         await foreach (var job in _channel.Reader.ReadAllAsync())
         {
-            while (Paused) await Task.Delay(500);
+            while (_paused) await Task.Delay(500);
             if (job.IsFinished) continue; // während des Wartens abgebrochen
 
             var profile = _settings.ProfileFor(job.Input);

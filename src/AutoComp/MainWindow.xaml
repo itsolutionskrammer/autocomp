@@ -42,6 +42,7 @@
                 <ListBoxItem IsSelected="True"><StackPanel Orientation="Horizontal"><ui:SymbolIcon Symbol="TextBulletListLtr24" Margin="0,0,12,0" /><TextBlock Text="Warteschlange" /></StackPanel></ListBoxItem>
                 <ListBoxItem><StackPanel Orientation="Horizontal"><ui:SymbolIcon Symbol="VideoClip24" Margin="0,0,12,0" /><TextBlock Text="Profile" /></StackPanel></ListBoxItem>
                 <ListBoxItem><StackPanel Orientation="Horizontal"><ui:SymbolIcon Symbol="Folder24" Margin="0,0,12,0" /><TextBlock Text="Ordner &amp; Ausgabe" /></StackPanel></ListBoxItem>
+                <ListBoxItem><StackPanel Orientation="Horizontal"><ui:SymbolIcon Symbol="History24" Margin="0,0,12,0" /><TextBlock Text="Protokoll" /></StackPanel></ListBoxItem>
                 <ListBoxItem><StackPanel Orientation="Horizontal"><ui:SymbolIcon Symbol="Settings24" Margin="0,0,12,0" /><TextBlock Text="Einstellungen" /></StackPanel></ListBoxItem>
             </ListBox>
 
@@ -51,11 +52,15 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <ui:InfoBar x:Name="UpdateBar" Title="Update verfügbar" Severity="Informational" IsClosable="True" Margin="0,0,0,12">
-                    <ui:InfoBar.Content>
-                        <ui:Button Content="Jetzt aktualisieren &amp; neu starten" Appearance="Primary" Click="OnApplyUpdate" />
-                    </ui:InfoBar.Content>
-                </ui:InfoBar>
+                <!-- Eigener Banner: WPF-UIs InfoBar rendert keinen eigenen Inhalt (Button fehlte). -->
+                <Border x:Name="UpdateBar" Style="{StaticResource Card}" Padding="16,10" Margin="0,0,0,12" Visibility="Collapsed">
+                    <DockPanel>
+                        <ui:SymbolIcon Symbol="ArrowDownload24" Margin="0,0,12,0" VerticalAlignment="Center" />
+                        <ui:Button DockPanel.Dock="Right" Icon="{ui:SymbolIcon Dismiss24}" Appearance="Transparent" ToolTip="Später" Click="OnDismissUpdate" />
+                        <ui:Button x:Name="ApplyUpdateButton" DockPanel.Dock="Right" Content="Jetzt aktualisieren &amp; neu starten" Appearance="Primary" Click="OnApplyUpdate" Margin="12,0,4,0" />
+                        <TextBlock x:Name="UpdateText" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    </DockPanel>
+                </Border>
 
                 <!-- ===== Warteschlange ===== -->
                 <Grid x:Name="QueuePage" Grid.Row="1">
@@ -87,8 +92,10 @@
                                             <TextBlock Text="{Binding Detail}" Style="{StaticResource Secondary}" FontSize="12" />
                                             <ProgressBar Value="{Binding Progress}" Maximum="100" Height="4" Margin="0,8,0,0" />
                                         </StackPanel>
-                                        <ui:Button x:Name="CancelButton" Grid.Column="1" Icon="{ui:SymbolIcon Dismiss24}" ToolTip="Abbrechen"
-                                                   Appearance="Transparent" VerticalAlignment="Center" Margin="8,0,0,0" Click="OnCancelJob" />
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                            <ui:Button Icon="{ui:SymbolIcon History24}" ToolTip="Protokoll zu dieser Datei" Appearance="Transparent" Click="OnShowJobLog" />
+                                            <ui:Button x:Name="CancelButton" Icon="{ui:SymbolIcon Dismiss24}" ToolTip="Abbrechen" Appearance="Transparent" Click="OnCancelJob" />
+                                        </StackPanel>
                                     </Grid>
                                 </Border>
                                 <DataTemplate.Triggers>
@@ -134,7 +141,34 @@
                                 <ui:TextBox Text="{Binding Extensions, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="mkv, mp4, mov" />
 
                                 <TextBlock Text="Werkzeug" Style="{StaticResource Label}" />
-                                <ComboBox x:Name="EngineBox" SelectedItem="{Binding Engine}" />
+                                <ComboBox x:Name="EngineBox" SelectedItem="{Binding Engine}" SelectionChanged="OnEngineChanged" />
+
+                                <Border Margin="0,12,0,0" Padding="12" CornerRadius="6" BorderThickness="1"
+                                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Engine}" Value="HandBrake">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <StackPanel>
+                                        <TextBlock Text="HandBrake-Preset (JSON)" FontWeight="SemiBold" />
+                                        <TextBlock Style="{StaticResource Secondary}" TextWrapping="Wrap" TextTrimming="None" FontSize="12" Margin="0,2,0,8"
+                                                   Text="In der HandBrake-Oberfläche unter Voreinstellungen → Exportieren gespeicherte Datei einspielen. Argumente unten ergänzen bzw. überschreiben einzelne Werte des Presets." />
+                                        <StackPanel Orientation="Horizontal">
+                                            <ui:Button Content="JSON-Preset importieren …" Icon="{ui:SymbolIcon ArrowImport24}" Click="OnImportPreset" Margin="0,0,8,0" />
+                                            <ui:Button x:Name="RemovePresetButton" Content="Entfernen" Icon="{ui:SymbolIcon Delete24}" Click="OnRemovePreset" />
+                                        </StackPanel>
+                                        <StackPanel x:Name="PresetChoice" Margin="0,10,0,0">
+                                            <TextBlock x:Name="PresetFileText" Style="{StaticResource Secondary}" FontSize="12" />
+                                            <ComboBox x:Name="PresetBox" SelectedItem="{Binding PresetName}" Margin="0,4,0,0" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
 
                                 <TextBlock Text="Argumente" Style="{StaticResource Label}" />
                                 <ui:TextBox Text="{Binding Args, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="False" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" />
@@ -204,6 +238,68 @@
                         </Border>
                     </StackPanel>
                 </ScrollViewer>
+
+                <!-- ===== Protokoll ===== -->
+                <Grid x:Name="LogPage" Grid.Row="1" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <WrapPanel>
+                        <ui:TextBox x:Name="LogSearch" PlaceholderText="Suchen (Meldung oder Datei) …" Icon="{ui:SymbolIcon Search24}"
+                                    Width="280" Margin="0,0,8,8" TextChanged="OnLogFilterChanged" />
+                        <ComboBox x:Name="LogLevelBox" Width="190" Margin="0,0,8,8" SelectedIndex="1" SelectionChanged="OnLogFilterChanged">
+                            <ComboBoxItem Content="Alles inkl. Details" />
+                            <ComboBoxItem Content="Info und höher" />
+                            <ComboBoxItem Content="Warnungen und Fehler" />
+                            <ComboBoxItem Content="Nur Fehler" />
+                        </ComboBox>
+                        <ComboBox x:Name="LogAreaBox" Width="170" Margin="0,0,8,8" SelectionChanged="OnLogFilterChanged" />
+                        <ComboBox x:Name="LogPeriodBox" Width="150" Margin="0,0,8,8" SelectedIndex="1" SelectionChanged="OnLogFilterChanged">
+                            <ComboBoxItem Content="Heute" />
+                            <ComboBoxItem Content="Letzte 7 Tage" />
+                            <ComboBoxItem Content="Alle (30 Tage)" />
+                        </ComboBox>
+                        <ui:Button Content="Filter zurücksetzen" Icon="{ui:SymbolIcon Filter24}" Margin="0,0,8,8" Click="OnLogReset" />
+                        <ui:Button Content="Log-Ordner öffnen" Icon="{ui:SymbolIcon FolderOpen24}" Margin="0,0,8,8" Click="OnOpenLogFolder" />
+                    </WrapPanel>
+                    <TextBlock x:Name="LogCount" Grid.Row="1" Style="{StaticResource Secondary}" Margin="0,0,0,6" />
+                    <DataGrid x:Name="LogGrid" Grid.Row="2" IsReadOnly="True" AutoGenerateColumns="False" HeadersVisibility="Column"
+                              GridLinesVisibility="None" SelectionMode="Single" CanUserAddRows="False"
+                              EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                              SelectionChanged="OnLogSelected">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Zeit" Binding="{Binding Time, StringFormat='dd.MM. HH:mm:ss'}" Width="120" />
+                            <DataGridTemplateColumn Header="Stufe" Width="90">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate DataType="local:LogEntry">
+                                        <TextBlock x:Name="Lvl" Text="{Binding Level}" VerticalAlignment="Center" />
+                                        <DataTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding Level}" Value="Fehler">
+                                                <Setter TargetName="Lvl" Property="Foreground" Value="#FF7B72" />
+                                                <Setter TargetName="Lvl" Property="FontWeight" Value="SemiBold" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Level}" Value="Warnung">
+                                                <Setter TargetName="Lvl" Property="Foreground" Value="#E3A008" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Level}" Value="Detail">
+                                                <Setter TargetName="Lvl" Property="Foreground" Value="{DynamicResource TextFillColorTertiaryBrush}" />
+                                            </DataTrigger>
+                                        </DataTemplate.Triggers>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Bereich" Binding="{Binding Area}" Width="120" />
+                            <DataGridTextColumn Header="Datei" Binding="{Binding FileName}" Width="180" />
+                            <DataGridTextColumn Header="Meldung" Binding="{Binding FirstLine}" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <ui:TextBox x:Name="LogDetail" Grid.Row="3" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True" Height="130" Margin="0,8,0,0"
+                                VerticalScrollBarVisibility="Auto" FontFamily="Cascadia Mono, Consolas" FontSize="12"
+                                PlaceholderText="Eintrag auswählen, um alle Details zu sehen (Text kann kopiert werden)." />
+                </Grid>
 
                 <!-- ===== Einstellungen ===== -->
                 <ScrollViewer x:Name="SettingsPage" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">

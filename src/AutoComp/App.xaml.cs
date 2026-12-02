@@ -29,24 +29,38 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        Log.Init();
+        Log.Info(Log.App, $"AutoComp {typeof(App).Assembly.GetName().Version?.ToString(3)} gestartet" + (e.Args.Contains("--tray") ? " (im Tray)" : ""));
         DispatcherUnhandledException += (_, ex) =>
         {
+            Log.Error(Log.App, "Unerwarteter Fehler: " + ex.Exception);
             System.Windows.MessageBox.Show(ex.Exception.ToString(), "AutoComp – unerwarteter Fehler");
             ex.Handled = true;
             if (!_started) Shutdown(1); // ohne Hauptfenster wäre der Prozess unsichtbar und hängend
         };
+        AppDomain.CurrentDomain.UnhandledException += (_, ex) => Log.Error(Log.App, "Absturz: " + ex.ExceptionObject);
+        TaskScheduler.UnobservedTaskException += (_, ex) => Log.Error(Log.App, "Unbeobachteter Fehler: " + ex.Exception);
 
         var settings = Settings.Load(out bool firstRun);
         ApplyTheme(settings.Theme);
 
         // Auch bei fehlenden Werkzeugen (z.B. nach Neuinstallation – Velopack leert %LocalAppData%\AutoComp).
         var toolsMissing = !File.Exists(settings.HandBrakePath) || !File.Exists(settings.FfmpegPath);
-        if ((firstRun || toolsMissing) && new SetupWizard(settings, firstRun).ShowDialog() != true && firstRun)
+        if (firstRun || toolsMissing)
         {
-            Shutdown();
-            return;
+            Log.Info(Log.App, firstRun ? "Erster Start – Einrichtungsassistent geöffnet" : "Werkzeuge fehlen – Einrichtungsassistent geöffnet");
+            var ok = new SetupWizard(settings, firstRun).ShowDialog() == true;
+            Log.Info(Log.App, ok ? "Einrichtungsassistent abgeschlossen" : "Einrichtungsassistent abgebrochen");
+            if (!ok && firstRun)
+            {
+                Shutdown();
+                return;
+            }
         }
         settings.Save();
+        // Bei jedem Ende speichern – auch Tray-Beenden, Abmelden, Herunterfahren, Update-Neustart.
+        Exit += (_, _) => { settings.Save(); Log.Info(Log.App, "AutoComp beendet"); };
+        SessionEnding += (_, ex) => { settings.Save(); Log.Info(Log.App, $"Windows-Sitzung endet ({ex.ReasonSessionEnding})"); };
 
         var window = new MainWindow(settings);
         _started = true;
@@ -62,6 +76,7 @@ public partial class App : Application
         using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey);
         if (on) key.SetValue("AutoComp", $"\"{Environment.ProcessPath}\" --tray");
         else key.DeleteValue("AutoComp", false);
+        Log.Info(Log.Settings, on ? $"Autostart aktiviert ({Environment.ProcessPath})" : "Autostart deaktiviert");
     }
 
     public static void ApplyTheme(AppTheme theme)
