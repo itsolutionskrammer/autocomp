@@ -50,7 +50,14 @@ jobs:
       # Ohne Entwicklerkonto: ad-hoc signieren – Apple-Prozessoren starten unsignierten Code gar nicht.
       - run: codesign --force --deep -s - bundle/AutoComp.app && codesign --verify --deep bundle/AutoComp.app
       - run: dotnet vpk pack -u AutoComp -v $VERSION -p bundle/AutoComp.app -e AutoComp --packTitle AutoComp --packAuthors AutoComp --channel mac -o releases
-      - name: Signatur des fertigen Pakets prüfen (nur Anzeige)
-        run: mkdir check && unzip -q releases/*mac-Portable.zip -d check && ls check && codesign --verify --deep --strict --verbose=2 check/*.app
-        continue-on-error: true
+      # vpk pack fügt UpdateMac/sq.version erst nach dem Signieren ein → Siegel kaputt, macOS meldet „beschädigt“.
+      # Darum die fertige App neu ad-hoc signieren und das Portable-Zip neu packen (ditto behält die Signatur-Attribute).
+      - name: Portable-App neu signieren
+        run: |
+          cd releases
+          zip=$(ls *mac-Portable.zip)
+          ditto -x -k "$zip" app && rm "$zip"
+          codesign --force --deep -s - app/AutoComp.app
+          codesign --verify --deep --strict --verbose=2 app/AutoComp.app
+          ditto -c -k --keepParent app/AutoComp.app "$zip" && rm -rf app
       - run: dotnet vpk upload github --repoUrl https://github.com/${{ github.repository }} --token ${{ secrets.GITHUB_TOKEN }} --channel mac -o releases --merge --publish --tag $GITHUB_REF_NAME --releaseName "AutoComp $VERSION"
