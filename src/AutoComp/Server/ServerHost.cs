@@ -6,7 +6,10 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.SignalR;
+using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Logging;
 using Velopack;
 using Velopack.Sources;
@@ -21,7 +24,7 @@ public static class ServerHost
     /// <summary>Einstieg für <c>--server</c>; blockiert bis zum Ende.</summary>
     public static int Run()
     {
-        // Global\: die geplante Aufgabe läuft in Sitzung 0 – ein lokaler Name würde einen zweiten Server in Sitzung 1 nicht verhindern.
+        // Global\: der Dienst läuft in Sitzung 0 – ein lokaler Name würde einen zweiten Server in Sitzung 1 nicht verhindern.
         using var mutex = new Mutex(true, @"Global\AutoComp.Server", out var first);
         if (!first) return 0;
 
@@ -29,7 +32,8 @@ public static class ServerHost
         TaskScheduler.UnobservedTaskException += (_, e) => Log.Error(Log.App, "Unbeobachteter Fehler: " + e.Exception);
         Db.Open();
         Log.Init();
-        Log.Info(Log.App, $"AutoComp-Server {Version} gestartet (Konto {Environment.UserDomainName}\\{Environment.UserName}, Port {Protocol.DefaultPort})");
+        Log.Info(Log.App, $"AutoComp-Server {Version} gestartet (Konto {Environment.UserDomainName}\\{Environment.UserName}, Port {Protocol.DefaultPort}"
+                               + (WindowsServiceHelpers.IsWindowsService() ? ", Windows-Dienst)" : ")"));
         try
         {
             var (app, state) = Build(Protocol.DefaultPort);
@@ -55,6 +59,7 @@ public static class ServerHost
         var cert = LoadOrCreateCertificate();
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
+        builder.Services.AddWindowsService(o => o.ServiceName = ServerSetup.ServiceName); // wirkt nur, wenn Windows uns als Dienst startet
         builder.WebHost.UseKestrelHttpsConfiguration();
         builder.WebHost.ConfigureKestrel(k => k.ListenAnyIP(port, l => l.UseHttps(cert)));
         builder.Services.AddSignalR(o =>
@@ -278,7 +283,12 @@ public sealed class ServerState
         Log.Info(Log.Update, $"Installiere Version {v} und starte den Server neu");
         await Task.Delay(1000); // Abbruch protokollieren, Clients benachrichtigen
         // Beendet auch einen Client, der aus demselben Programmordner läuft (Host) – der wird mit aktualisiert.
-        _updates.ApplyUpdatesAndRestart(u, ["--server"]);
+        if (!WindowsServiceHelpers.IsWindowsService()) { _updates.ApplyUpdatesAndRestart(u, ["--server"]); return; }
+        // Dienst: Windows soll ihn neu starten, nicht Velopack (sonst liefe er als normaler Prozess außerhalb des Dienstes).
+        // Ende ohne Abmeldung beim Dienst-Manager zählt als Absturz → die Wiederherstellung startet nach 30 s die neue Version.
+        _updates.WaitExitThenApplyUpdates(u, silent: true, restart: false);
+        Db.Close();
+        Process.GetCurrentProcess().Kill();
     }
 }
 

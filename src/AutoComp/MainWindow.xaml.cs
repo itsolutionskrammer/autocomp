@@ -94,6 +94,7 @@ public partial class MainWindow
         foreach (var c in new UIElement[] { HandBrakeBox, FfmpegBox, PickHandBrakeButton, PickFfmpegButton, DownloadButton }) c.IsEnabled = _con.IsAdmin;
         ToolsHint.Visibility = _con.IsAdmin ? Visibility.Collapsed : Visibility.Visible;
         _ = LoadGpuInfo();
+        ServiceCard.Visibility = _con.Config.IsLocal && _con.IsAdmin && ServerSetup.NeedsMigration() ? Visibility.Visible : Visibility.Collapsed;
         FooterText.Text = $"{info.Machine}\n{me.Name} · {me.Role}";
         ConnectionText.Text = $"Server „{info.Machine}“ ({_con.Config.BaseUri.Authority}) · angemeldet als {me.Name} ({me.Role})";
         VersionText.Text = $"Diese App: {_updates.CurrentVersion?.ToString() ?? "Entwicklung"} · Server: {info.Version}"
@@ -391,6 +392,15 @@ public partial class MainWindow
     }
 
     // ---------- Updates ----------
+
+    async void OnMigrateService(object sender, RoutedEventArgs e)
+    {
+        ServiceButton.IsEnabled = false;
+        ServiceStatus.Text = "Richte den Dienst ein …";
+        var ok = await ServerSetup.InstallElevated();
+        ServiceStatus.Text = ok ? "Fertig – der Server läuft jetzt als Windows-Dienst." : "Abgebrochen oder fehlgeschlagen – der Server läuft weiter wie bisher.";
+        ServiceButton.IsEnabled = !ok;
+    }
 
     void OnCheckUpdates(object sender, RoutedEventArgs e) => _ = CheckUpdates(silent: false);
 

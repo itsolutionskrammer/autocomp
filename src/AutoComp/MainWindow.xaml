@@ -444,6 +444,17 @@
                 <!-- ===== Einstellungen ===== -->
                 <ScrollViewer x:Name="SettingsPage" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
+                        <Border x:Name="ServiceCard" Style="{StaticResource Card}" Margin="0,0,0,12" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock Text="Server als Windows-Dienst" FontSize="16" FontWeight="SemiBold" />
+                                <TextBlock Style="{StaticResource Secondary}" TextWrapping="Wrap" TextTrimming="None" Margin="0,4,0,8"
+                                           Text="Der Server auf diesem PC läuft noch als geplante Aufgabe. Als Windows-Dienst startet Windows ihn nach einem Absturz oder Update zuverlässig neu. Windows fragt dafür nach Administratorrechten und dem Passwort des Kontos; die Warteschlange ist kurz unterbrochen." />
+                                <StackPanel Orientation="Horizontal">
+                                    <ui:Button x:Name="ServiceButton" Content="Jetzt umstellen" Icon="{ui:SymbolIcon Server24}" Appearance="Primary" Click="OnMigrateService" />
+                                    <TextBlock x:Name="ServiceStatus" Style="{StaticResource Secondary}" VerticalAlignment="Center" Margin="12,0,0,0" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Text="Verbindung" FontSize="16" FontWeight="SemiBold" />

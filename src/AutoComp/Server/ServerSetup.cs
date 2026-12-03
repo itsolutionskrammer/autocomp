@@ -1,18 +1,20 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Security;
+using System.IO;
+using System.ServiceProcess;
 using System.Windows;
 using System.Windows.Controls;
 
 namespace AutoComp.Server;
 
 /// <summary>
-/// Richtet den Server als geplante Aufgabe ein: beim Systemstart, unabhängig von der Anmeldung, unter dem Konto des Benutzers
-/// (gleiche Datenbank in %AppData%, gleiche Rechte auf Netzfreigaben). Läuft erhöht: <c>AutoComp.exe --install-server KONTO</c>.
+/// Richtet den Server als Windows-Dienst ein: startet mit Windows, unter dem Konto des Benutzers (gleiche Datenbank in %AppData%,
+/// gleiche Rechte auf Netzfreigaben); stürzt er ab oder beendet er sich für ein Update, startet Windows ihn neu.
+/// Läuft erhöht: <c>AutoComp.exe --install-server KONTO</c>. Ersetzt die geplante Aufgabe aus 2.0–2.2.
 /// </summary>
 public static class ServerSetup
 {
-    public const string TaskName = "AutoComp Server", FirewallRule = "AutoComp Server";
+    public const string ServiceName = "AutoComp", TaskName = "AutoComp Server", FirewallRule = "AutoComp Server";
 
     public static string CurrentAccount => $"{Environment.UserDomainName}\\{Environment.UserName}";
 
@@ -36,37 +38,101 @@ public static class ServerSetup
     public static int Install(string account)
     {
         string? error = null;
+        string password;
         while (true)
         {
-            var password = AskPassword(account, error);
-            if (password is null) return 2;
+            if (AskPassword(account, error) is not { } pw) return 2;
+            password = pw;
             try
             {
-                RegisterTask(account, password);
+                Native.GrantServiceLogon(account); // vor der Prüfung: die prüft genau die Anmeldeart des Dienstes
+                if (Native.CheckLogon(account, password) is { } why) { error = why; continue; }
                 break;
             }
-            catch (COMException ex) when ((uint)ex.HResult == 0x8007052E) { error = "Anmeldung fehlgeschlagen – Passwort falsch?"; }
-            catch (COMException ex) when ((uint)ex.HResult == 0x80070569)
-            {
-                return Fail($"Das Konto {account} darf keine Hintergrundaufgaben ausführen (Recht „Als Stapelverarbeitungsauftrag anmelden“ fehlt).");
-            }
-            catch (Exception ex) { return Fail("Geplante Aufgabe konnte nicht angelegt werden: " + ex.Message); }
+            catch (Exception ex) { return Fail("Anmelderecht für Dienste konnte nicht gesetzt werden: " + ex.Message); }
         }
+
+        try { Native.CreateOrUpdateService(account, password, $"\"{Environment.ProcessPath}\" --server"); }
+        catch (Exception ex) { return Fail("Dienst konnte nicht angelegt werden: " + ex.Message); }
 
         // Nur Domänen-/Privat-Netzwerke: in öffentlichen WLANs bleibt der Port zu.
         Netsh($"advfirewall firewall delete rule name=\"{FirewallRule}\"");
         if (Netsh($"advfirewall firewall add rule name=\"{FirewallRule}\" dir=in action=allow protocol=TCP localport={Protocol.DefaultPort} profile=domain,private") != 0)
             return Fail("Firewall-Regel konnte nicht angelegt werden. Andere PCs erreichen den Server erst, wenn Port " + Protocol.DefaultPort + " freigegeben ist.");
 
-        try { Scheduler().GetFolder("\\").GetTask(TaskName).Run(null); }
-        catch (Exception ex) { return Fail("Aufgabe angelegt, aber nicht gestartet: " + ex.Message); }
+        // Alten Server (geplante Aufgabe) erst beenden, dann den Dienst starten – beide wollen denselben Port und Mutex.
+        var hadTask = TaskExists();
+        using var sc = new ServiceController(ServiceName);
+        try
+        {
+            if (sc.Status != ServiceControllerStatus.Stopped) // erneute Einrichtung: neues Passwort/neuer Pfad gelten erst nach Neustart
+            {
+                sc.Stop();
+                sc.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(30));
+            }
+            StopOldServer();
+            sc.Start();
+            sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(30));
+            Thread.Sleep(5000); // beendet er sich gleich wieder (z.B. Port belegt), merken wir es hier
+            sc.Refresh();
+            if (sc.Status != ServiceControllerStatus.Running) throw new InvalidOperationException("Dienst hat sich nach dem Start beendet.");
+        }
+        catch (Exception ex)
+        {
+            if (hadTask)
+            {
+                // Alter Zustand: Dienst wieder weg, Server läuft wieder als geplante Aufgabe.
+                Run("sc.exe", $"stop {ServiceName}");
+                Run("sc.exe", $"delete {ServiceName}");
+                RunTask();
+            }
+            return Fail("Dienst ließ sich nicht starten: " + ex.Message + (hadTask ? "\nDer Server läuft weiter wie bisher (geplante Aufgabe)." : ""));
+        }
+        if (hadTask) DeleteTask();
         return 0;
     }
 
-    public static bool IsInstalled()
+    public static bool IsInstalled() => ServiceExists() || TaskExists();
+
+    /// <summary>Server läuft noch als geplante Aufgabe (2.0–2.2) – der Client bietet die Umstellung auf den Dienst an.</summary>
+    public static bool NeedsMigration() => TaskExists() && !ServiceExists();
+
+    static bool ServiceExists() => ServiceController.GetServices().Any(s => s.ServiceName.Equals(ServiceName, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Für die Deinstallation (läuft evtl. ohne Adminrechte – dann bleibt es eben stehen).</summary>
+    public static void Remove()
+    {
+        Run("sc.exe", $"stop {ServiceName}");
+        Run("sc.exe", $"delete {ServiceName}");
+        DeleteTask();
+    }
+
+    // ---------- alte geplante Aufgabe ----------
+
+    static bool TaskExists()
     {
         try { Scheduler().GetFolder("\\").GetTask(TaskName); return true; }
         catch (Exception) { return false; }
+    }
+
+    static void RunTask()
+    {
+        try { Scheduler().GetFolder("\\").GetTask(TaskName).Run(null); } catch (Exception) { /* dann startet sie beim nächsten Hochfahren */ }
+    }
+
+    static void DeleteTask()
+    {
+        try { Scheduler().GetFolder("\\").DeleteTask(TaskName, 0); } catch (Exception) { /* gibt es nicht */ }
+    }
+
+    /// <summary>Server-Prozesse aus dem Programmordner in Sitzung 0 beenden (nach einem Update läuft er nicht mehr unter der Aufgabe).</summary>
+    static void StopOldServer()
+    {
+        try { Scheduler().GetFolder("\\").GetTask(TaskName).Stop(0); } catch (Exception) { }
+        foreach (var p in Process.GetProcessesByName("AutoComp").Where(p => p.SessionId == 0)) // Clients laufen nie in Sitzung 0
+            try { p.Kill(); p.WaitForExit(10_000); }
+            catch (Exception) { /* schon weg */ }
+        for (var i = 0; i < 20 && Mutex.TryOpenExisting(@"Global\AutoComp.Server", out var m); i++) { m.Dispose(); Thread.Sleep(500); }
     }
 
     static dynamic Scheduler()
@@ -76,31 +142,14 @@ public static class ServerSetup
         return s;
     }
 
-    static void RegisterTask(string account, string password)
+    static void Run(string exe, string args)
     {
-        var xml = $"""
-            <?xml version="1.0" encoding="UTF-16"?>
-            <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-              <RegistrationInfo><Description>AutoComp-Server: komprimiert Videos im Hintergrund, gesteuert über die AutoComp-Clients.</Description></RegistrationInfo>
-              <Triggers>
-                <!-- Wiederholung als Wächter: läuft der Server schon, beendet sich der neue Prozess sofort (Mutex). -->
-                <BootTrigger><Enabled>true</Enabled><Repetition><Interval>PT5M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition></BootTrigger>
-              </Triggers>
-              <Principals><Principal id="Author"><UserId>{SecurityElement.Escape(account)}</UserId><LogonType>Password</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
-              <Settings>
-                <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-                <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-                <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-                <StartWhenAvailable>true</StartWhenAvailable>
-                <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>
-                <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-                <Priority>5</Priority>
-              </Settings>
-              <Actions Context="Author"><Exec><Command>{SecurityElement.Escape(Environment.ProcessPath)}</Command><Arguments>--server</Arguments></Exec></Actions>
-            </Task>
-            """;
-        // 6 = CREATE_OR_UPDATE, 1 = TASK_LOGON_PASSWORD. Windows speichert das Passwort, AutoComp nicht.
-        Scheduler().GetFolder("\\").RegisterTask(TaskName, xml, 6, account, password, 1, null);
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo(exe, args) { CreateNoWindow = true, UseShellExecute = false })!;
+            p.WaitForExit(15_000);
+        }
+        catch (Exception) { }
     }
 
     static int Netsh(string args)
@@ -138,7 +187,7 @@ public static class ServerSetup
                             new TextBlock
                             {
                                 TextWrapping = TextWrapping.Wrap,
-                                Text = $"Der Server läuft als geplante Aufgabe unter dem Windows-Konto {account} – auch wenn niemand angemeldet ist. " +
+                                Text = $"Der Server läuft als Windows-Dienst unter dem Konto {account} – auch wenn niemand angemeldet ist, und Windows startet ihn nach einem Absturz neu. " +
                                        "Windows braucht dafür das Passwort dieses Kontos (Windows speichert es, nicht AutoComp).",
                             },
                             new TextBlock { Text = error ?? "", Foreground = System.Windows.Media.Brushes.IndianRed, Margin = new Thickness(0, 8, 0, 0),

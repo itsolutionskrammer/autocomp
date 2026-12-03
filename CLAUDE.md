@@ -15,7 +15,7 @@ dotnet run --project src/AutoComp.Mac                           # Mac client (al
 ```
 
 - **Dev server without touching real data:** set `AUTOCOMP_DB` to a test path (it moves `Db.Dir`, i.e. DB, `server.pfx`, `client.json`), then run `AutoComp.exe --server` from `bin\Debug`. A client started with the same `AUTOCOMP_DB` connects to `localhost`.
-  - On the user's machine the real server (scheduled task) holds port 8765 and the `Global\AutoComp.Server` mutex, so `--server` exits silently. Instead host `Db.Open(); Log.Init(); ServerHost.Build(8766)` + `StartBackgroundWork(checkUpdates: false)` in a harness project with `AUTOCOMP_DB` pointing to test data. Never test against the real server on 8765.
+  - On the user's machine the real server (Windows service "AutoComp") holds port 8765 and the `Global\AutoComp.Server` mutex, so `--server` exits silently. Instead host `Db.Open(); Log.Init(); ServerHost.Build(8766)` + `StartBackgroundWork(checkUpdates: false)` in a harness project with `AUTOCOMP_DB` pointing to test data. Never test against the real server on 8765.
 - **Starting the dev client:** it exits silently while another client (e.g. an installed AutoComp) is running, because of the single-instance mutex `AutoComp.SingleInstance`; a second start only signals `AutoComp.ShowWindow`. For UI tests, host `App` in a harness project instead of going through `Program.Main`.
 - **Releasing:** push a tag `vX.Y.Z`.
   - `.github/workflows/release.yml` takes the version from the tag (the csproj `<Version>` is ignored), runs `dotnet publish` (self-contained, win-x64), `vpk pack` (Velopack, Desktop + Start-menu shortcuts, icon), and `vpk upload github`.
@@ -27,8 +27,9 @@ dotnet run --project src/AutoComp.Mac                           # Mac client (al
 ## Architecture
 
 **One exe, modes chosen in `Program.Main`** (`App.xaml.cs`), after the Velopack hooks:
-- `--server` → `ServerHost.Run()`: no window; mutex `Global\AutoComp.Server` (Global because the scheduled task runs in session 0); `Db.Open`, `Log.Init`, Kestrel on port 8765 (HTTPS), startup scan, tool auto-download if missing, update loop.
-- `--install-server <account>` → `App { InstallAccount }.Run()` → `OnStartup` → `ServerSetup.Install` (started elevated by the client wizard): asks the Windows password, registers the scheduled task "AutoComp Server" (boot trigger + 5-min repetition as watchdog, LogonType Password) via the Task Scheduler COM API, adds the firewall rule (domain/private only), starts the task.
+- `--server` → `ServerHost.Run()`: no window; mutex `Global\AutoComp.Server` (Global because the service runs in session 0); `AddWindowsService` makes the same `--server` mode work under the SCM; `Db.Open`, `Log.Init`, Kestrel on port 8765 (HTTPS), startup scan, tool auto-download if missing, update loop.
+- `--install-server <account>` → `App { InstallAccount }.Run()` → `OnStartup` → `ServerSetup.Install` (started elevated by the client wizard): asks the Windows password, grants `SeServiceLogonRight` and checks the password with `LogonUser(LOGON32_LOGON_SERVICE)`, creates/updates the service "AutoComp" (delayed auto start, recovery: restart after 30 s, also on non-crash failures) via P/Invoke (`Server/Native.cs`, the password never goes over a command line), adds the firewall rule (domain/private only), stops the old server, starts the service.
+  - 2.0–2.2 used a scheduled task "AutoComp Server" (its boot-trigger repetition only ran after a reboot). The host client offers the switch (Einstellungen → "Server als Windows-Dienst"); the task is deleted only after the service is running, otherwise the service is removed and the task restarted.
 - `--tray` (1.x autostart entry) → deletes the HKCU Run value and exits.
 - otherwise the client: `App.OnStartup` loads `ClientConfig`, shows `ConnectWindow` if there is no token, then `MainWindow(new ServerConnection(config))`. `--restart` waits for the old instance's mutex (used after logout/relogin).
 
@@ -51,7 +52,7 @@ dotnet run --project src/AutoComp.Mac                           # Mac client (al
 - `MainWindow`: code-behind only. Nav `ListBox` index maps to `Pages` (Warteschlange, Profile, Ordner & Ausgabe, Statistik, Protokoll, Benutzer, Einstellungen) — keep both in the same order. Settings are saved on page switch and on close.
 
 **Updates:**
-- The server updates itself (every 6 h, only when idle; admins can trigger it) with `ApplyUpdatesAndRestart(["--server"])`.
+- The server updates itself (every 6 h, only when idle; admins can trigger it). As a service: `WaitExitThenApplyUpdates(restart: false)` and kill itself, so the SCM recovery restarts the new version (a Velopack restart would run it outside the service). Without service: `ApplyUpdatesAndRestart(["--server"])`.
 - Velopack's updater kills **every** process running from the app folder. So the client on the server PC (`ClientConfig.IsLocal`) never applies updates itself — it would kill the server without restarting it as server; it gets replaced by the server's update. Remote clients self-update.
 
 **Data locations (critical for "nothing may be lost on update"):**

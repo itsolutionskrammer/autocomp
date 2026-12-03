@@ -14,7 +14,7 @@ Ein Windows-PC (**Server**) komprimiert dauerhaft im Hintergrund, auch ohne ange
 - Installer + automatische Updates über [Velopack](https://velopack.io) und GitHub Releases (Server aktualisiert sich selbst, wenn nichts läuft).
 
 ## Einrichten
-1. **Server-PC**: `AutoComp-win-Setup.exe` installieren → „Diesen PC als Server einrichten“ → ersten Administrator anlegen → Windows fragt nach Adminrechten und dem Passwort des Windows-Kontos (für die geplante Aufgabe „AutoComp Server“, die beim Systemstart läuft). Werkzeuge lädt der Server selbst herunter.
+1. **Server-PC**: `AutoComp-win-Setup.exe` installieren → „Diesen PC als Server einrichten“ → ersten Administrator anlegen → Windows fragt nach Adminrechten und dem Passwort des Windows-Kontos (für den Windows-Dienst „AutoComp Server“: startet mit Windows und nach einem Absturz oder Update von selbst neu). Werkzeuge lädt der Server selbst herunter.
 2. **Weitere PCs**: dieselbe Setup-Datei installieren → „Mit einem AutoComp-Server verbinden“ → Name/IP des Servers → Fingerabdruck mit dem auf dem Server (Einstellungen → Verbindung) vergleichen → anmelden.
 3. **Mac** (M1 und neuer): `AutoComp-mac-Portable.zip` aus der Release laden, entpacken, `AutoComp.app` in „Programme“ ziehen. Die App ist nicht von Apple signiert: beim ersten Öffnen blockiert macOS sie – unter **Systemeinstellungen → Datenschutz & Sicherheit → „Dennoch öffnen“** freigeben. Meldet macOS „beschädigt“, einmal im Terminal `xattr -dr com.apple.quarantine /Applications/AutoComp.app` ausführen. Danach wie unter 2. verbinden; Updates installiert die App selbst.
 4. Benutzer legt ein Administrator unter **Benutzer** an.

@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Windows;
 using AutoComp.Client;
 using AutoComp.Server;
@@ -15,7 +15,7 @@ public static class Program
     public static int Main()
     {
         VelopackApp.Build() // muss zuerst laufen (Install-/Update-Hooks)
-            .OnBeforeUninstallFastCallback(_ => RemoveServerTask())
+            .OnBeforeUninstallFastCallback(_ => ServerSetup.Remove())
             .Run();
         var args = Environment.GetCommandLineArgs();
 
@@ -54,17 +54,6 @@ public static class Program
         ThreadPool.RegisterWaitForSingleObject(showSignal, (_, _) => app.Dispatcher.BeginInvoke(() =>
             app.Windows.OfType<MainWindow>().FirstOrDefault()?.BringToFront()), null, Timeout.Infinite, executeOnlyOnce: false);
         return app.Run();
-    }
-
-    static void RemoveServerTask()
-    {
-        // ponytail: ohne Adminrechte klappt das evtl. nicht; Firewall-Regel bleibt stehen (harmlos, Port ist dann zu).
-        try
-        {
-            using var p = Process.Start(new ProcessStartInfo("schtasks.exe", $"/delete /tn \"{ServerSetup.TaskName}\" /f") { CreateNoWindow = true, UseShellExecute = false });
-            p?.WaitForExit(10_000);
-        }
-        catch (Exception) { /* Deinstallation nicht blockieren */ }
     }
 }
 
