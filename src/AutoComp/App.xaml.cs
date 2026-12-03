@@ -23,9 +23,10 @@ public static class Program
 
         if (Array.IndexOf(args, "--install-server") is var i and >= 0 && i + 1 < args.Length)
         {
-            new App().InitializeComponent(); // nur für Stil/Ressourcen des Passwort-Dialogs
-            App.ApplyTheme(AppTheme.System);
-            return ServerSetup.Install(args[i + 1]);
+            // Über App.Run: WPF löst OnStartup sonst in der ersten Nachrichtenschleife (Passwort-Dialog) aus und öffnet den Client.
+            var setup = new App { InstallAccount = args[i + 1] };
+            setup.InitializeComponent();
+            return setup.Run();
         }
 
         // Autostart aus Version 1.x („--tray“): die Arbeit macht jetzt der Server – Eintrag entfernen, nichts öffnen.
@@ -69,8 +70,18 @@ public static class Program
 
 public partial class App : Application
 {
+    /// <summary>Gesetzt bei <c>--install-server</c>: nur die Einrichtung, kein Client.</summary>
+    public string? InstallAccount { get; init; }
+
     protected override void OnStartup(StartupEventArgs e)
     {
+        if (InstallAccount is not null)
+        {
+            ApplyTheme(AppTheme.System);
+            Shutdown(ServerSetup.Install(InstallAccount));
+            return;
+        }
+
         DispatcherUnhandledException += (_, ex) =>
         {
             System.Windows.MessageBox.Show(ex.Exception.ToString(), "AutoComp – unerwarteter Fehler");
