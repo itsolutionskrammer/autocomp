@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.IO;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -16,7 +16,6 @@ namespace AutoComp.Server;
 /// <summary><c>AutoComp.exe --server</c>: ohne Fenster, Kestrel (HTTPS) + SignalR, eine Warteschlange für alle Clients.</summary>
 public static class ServerHost
 {
-    public const string RepoUrl = "https://github.com/itsolutionskrammer/autocomp";
     public static string Version => typeof(ServerHost).Assembly.GetName().Version?.ToString(3) ?? "?";
 
     /// <summary>Einstieg für <c>--server</c>; blockiert bis zum Ende.</summary>
@@ -113,12 +112,10 @@ public static class ServerHost
         var pfx = cert.Export(X509ContentType.Pfx);
         File.WriteAllBytes(file, ProtectedData.Protect(pfx, null, DataProtectionScope.CurrentUser));
         var loaded = X509CertificateLoader.LoadPkcs12(pfx, null);
-        Log.Info(Log.App, "Server-Zertifikat erzeugt, Fingerabdruck " + Fingerprint(loaded));
+        Log.Info(Log.App, "Server-Zertifikat erzeugt, Fingerabdruck " + Protocol.Fingerprint(loaded));
         return loaded;
     }
 
-    public static string Fingerprint(X509Certificate cert) =>
-        string.Join(":", Convert.ToHexString(SHA256.HashData(cert.GetRawCertData())).Chunk(2).Select(c => new string(c)));
 }
 
 /// <summary>Gemeinsamer Zustand des Servers: Einstellungen, Warteschlange, Weitergabe von Ereignissen an alle Clients.</summary>
@@ -132,7 +129,7 @@ public sealed class ServerState
 
     readonly ConcurrentDictionary<Guid, Job> _dirty = new();
     // Erst bei Bedarf: braucht VelopackApp.Run() – im Testprozess gibt es das nicht.
-    readonly Lazy<UpdateManager> _lazyUpdates = new(() => new UpdateManager(new GithubSource(ServerHost.RepoUrl, null, false)));
+    readonly Lazy<UpdateManager> _lazyUpdates = new(() => new UpdateManager(new GithubSource(Protocol.RepoUrl, null, false)));
     UpdateManager _updates => _lazyUpdates.Value;
     string _lastEditor = "einem anderen Benutzer";
     int _downloading;
@@ -140,7 +137,7 @@ public sealed class ServerState
     public ServerState(Settings settings, X509Certificate cert)
     {
         Settings = settings;
-        Fingerprint = ServerHost.Fingerprint(cert);
+        Fingerprint = Protocol.Fingerprint(cert);
         Queue = new JobQueue(settings);
         Queue.JobAdded += j =>
         {

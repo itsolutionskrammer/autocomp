@@ -1,0 +1,29 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="AutoComp.Mac.RemoteBrowser"
+        Width="640" Height="520" MinWidth="420" MinHeight="320"
+        WindowStartupLocation="CenterOwner">
+    <DockPanel Margin="16">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,8">
+            <Button Content="↑" ToolTip.Tip="Übergeordneter Ordner" Click="OnUp" Margin="0,0,8,0" />
+            <TextBox x:Name="PathBox" Grid.Column="1" PlaceholderText="Laufwerke des Servers" KeyDown="OnPathKey" />
+            <Button Grid.Column="2" Content="Öffnen" Click="OnGo" Margin="8,0,0,0" />
+        </Grid>
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button x:Name="OkButton" Content="Auswählen" Classes="accent" Click="OnOk" Margin="0,0,8,0" />
+            <Button Content="Abbrechen" IsCancel="True" Click="OnCancel" />
+        </StackPanel>
+        <TextBlock x:Name="Hint" DockPanel.Dock="Bottom" Classes="Secondary" FontSize="12" Margin="0,8,0,0" />
+        <ListBox x:Name="List" DoubleTapped="OnDoubleTapped" SelectionChanged="OnSelection">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                        <TextBlock Text="{Binding Icon}" Margin="0,0,8,0" />
+                        <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="2" Text="{Binding SizeText}" Classes="Secondary" Margin="12,0,0,0" />
+                    </Grid>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </DockPanel>
+</Window>

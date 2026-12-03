@@ -1,4 +1,4 @@
-﻿# Tag "v1.2.3" pushen → Tests, Build, Installer + Update-Pakete als GitHub-Release.
+# Tag "v1.2.3" pushen → Tests, Build, Installer + Update-Pakete als GitHub-Release (Windows: Server + App, danach Mac-App).
 name: Release
 on:
   push:
@@ -17,9 +17,40 @@ jobs:
           dotnet-version: '10.0.x'
       - run: dotnet test
       - run: echo "VERSION=$($env:GITHUB_REF_NAME.TrimStart('v'))" >> $env:GITHUB_ENV
-      - run: dotnet publish src/AutoComp -c Release -r win-x64 --self-contained -o publish -p:Version=$env:VERSION
+      - run: dotnet publish src/AutoComp/AutoComp.csproj -c Release -r win-x64 --self-contained -o publish -p:Version=$env:VERSION
       - run: dotnet tool restore
       # Vorherige Release laden, damit vpk Delta-Updates erzeugen kann
       - run: dotnet vpk download github --repoUrl https://github.com/${{ github.repository }} --token ${{ secrets.GITHUB_TOKEN }} -o releases
       - run: dotnet vpk pack -u AutoComp -v $env:VERSION -p publish -e AutoComp.exe --shortcuts Desktop,StartMenuRoot -i src/AutoComp/Assets/autocomp.ico --packTitle AutoComp --packAuthors AutoComp -o releases
       - run: dotnet vpk upload github --repoUrl https://github.com/${{ github.repository }} --token ${{ secrets.GITHUB_TOKEN }} -o releases --publish --tag $env:GITHUB_REF_NAME --releaseName "AutoComp $env:VERSION"
+
+  # Mac-App (Apple-Prozessoren), Kanal „mac“ in derselben Release. Nicht signiert: beim ersten Start in macOS freigeben.
+  mac:
+    needs: release
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - run: echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_ENV
+      - run: dotnet publish src/AutoComp.Mac -c Release -r osx-arm64 --self-contained -o publish -p:Version=$VERSION
+      - name: Icon (.icns)
+        run: |
+          mkdir AutoComp.iconset
+          for s in 16 32 64 128 256; do sips -z $s $s src/AutoComp.Mac/Assets/autocomp.png --out AutoComp.iconset/icon_${s}x${s}.png > /dev/null; done
+          cp AutoComp.iconset/icon_32x32.png AutoComp.iconset/icon_16x16@2x.png
+          cp AutoComp.iconset/icon_64x64.png AutoComp.iconset/icon_32x32@2x.png && rm AutoComp.iconset/icon_64x64.png
+          cp AutoComp.iconset/icon_256x256.png AutoComp.iconset/icon_128x128@2x.png
+          iconutil -c icns AutoComp.iconset -o AutoComp.icns
+      - run: dotnet tool restore
+      - run: dotnet vpk download github --repoUrl https://github.com/${{ github.repository }} --token ${{ secrets.GITHUB_TOKEN }} --channel mac -o releases
+        continue-on-error: true # beim ersten Mac-Release gibt es noch keine Vorgängerversion
+      - run: dotnet vpk bundle -u AutoComp -v $VERSION -p publish -e AutoComp -i AutoComp.icns --packTitle AutoComp --packAuthors AutoComp --bundleId de.itsolutionskrammer.autocomp --channel mac -o bundle
+      # Ohne Entwicklerkonto: ad-hoc signieren – Apple-Prozessoren starten unsignierten Code gar nicht.
+      - run: codesign --force --deep -s - bundle/AutoComp.app && codesign --verify --deep bundle/AutoComp.app
+      - run: dotnet vpk pack -u AutoComp -v $VERSION -p bundle/AutoComp.app -e AutoComp --packTitle AutoComp --packAuthors AutoComp --channel mac -o releases
+      - name: Signatur des fertigen Pakets prüfen (nur Anzeige)
+        run: mkdir check && unzip -q releases/*mac-Portable.zip -d check && ls check && codesign --verify --deep --strict --verbose=2 check/*.app
+        continue-on-error: true
+      - run: dotnet vpk upload github --repoUrl https://github.com/${{ github.repository }} --token ${{ secrets.GITHUB_TOKEN }} --channel mac -o releases --merge --publish --tag $GITHUB_REF_NAME --releaseName "AutoComp $VERSION"

@@ -1,3 +1,6 @@
+﻿using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+
 namespace AutoComp;
 
 /// <summary>Was zwischen Server und Client über SignalR läuft. Bei inkompatiblen Änderungen <see cref="Version"/> erhöhen.</summary>
@@ -6,11 +9,17 @@ public static class Protocol
     public const int Version = 1;
     public const int DefaultPort = 8765;
     public const string HubPath = "/hub";
+    /// <summary>Updates (Velopack, GitHub Releases) für Server, Windows- und Mac-App.</summary>
+    public const string RepoUrl = "https://github.com/itsolutionskrammer/autocomp";
 
     /// <summary>Server → Client.</summary>
     public const string JobChanged = nameof(JobChanged), JobRemoved = nameof(JobRemoved), PausedChanged = nameof(PausedChanged),
         LogWritten = nameof(LogWritten), SettingsChanged = nameof(SettingsChanged), StatsChanged = nameof(StatsChanged),
         ToolsProgress = nameof(ToolsProgress), ServerUpdating = nameof(ServerUpdating);
+
+    /// <summary>SHA-256 des Zertifikats als „AB:CD:…“ – das, was Clients beim ersten Verbinden bestätigen und danach prüfen.</summary>
+    public static string Fingerprint(X509Certificate cert) =>
+        string.Join(":", Convert.ToHexString(SHA256.HashData(cert.GetRawCertData())).Chunk(2).Select(c => new string(c)));
 }
 
 /// <summary>Ohne Anmeldung abrufbar (/api/info) – nichts Vertrauliches.</summary>

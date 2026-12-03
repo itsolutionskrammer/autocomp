@@ -20,7 +20,7 @@ namespace AutoComp;
 public partial class MainWindow
 {
     readonly ServerConnection _con;
-    readonly UpdateManager _updates = new(new GithubSource(ServerHost.RepoUrl, null, false));
+    readonly UpdateManager _updates = new(new GithubSource(Protocol.RepoUrl, null, false));
     UpdateInfo? _pendingUpdate;
     readonly ICollectionView _logView;
     readonly DispatcherTimer _logSearchDelay = new() { Interval = TimeSpan.FromMilliseconds(300) };

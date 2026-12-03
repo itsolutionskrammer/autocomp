@@ -1,7 +1,7 @@
 # AutoComp
 
 Komprimiert Videos automatisch mit HandBrakeCLI oder ffmpeg – mit Einstellungen pro Container, optionalem Metadaten-Tag und Umbenennung.
-Ein PC (**Server**) komprimiert dauerhaft im Hintergrund, auch ohne angemeldeten Benutzer; bedient wird er von beliebig vielen PCs über die **AutoComp-App**.
+Ein Windows-PC (**Server**) komprimiert dauerhaft im Hintergrund, auch ohne angemeldeten Benutzer; bedient wird er von beliebig vielen Windows-PCs und Macs (Apple-Prozessoren) über die **AutoComp-App**.
 
 ## Funktionen
 - **Ordner überwachen** + „Dateien hinzufügen“ (Dateiauswahl auf dem Server) / Drag & Drop von Netzwerkpfaden; eine Datei nach der anderen, Encoder läuft mit niedriger Priorität.
@@ -15,14 +15,16 @@ Ein PC (**Server**) komprimiert dauerhaft im Hintergrund, auch ohne angemeldeten
 ## Einrichten
 1. **Server-PC**: `AutoComp-win-Setup.exe` installieren → „Diesen PC als Server einrichten“ → ersten Administrator anlegen → Windows fragt nach Adminrechten und dem Passwort des Windows-Kontos (für die geplante Aufgabe „AutoComp Server“, die beim Systemstart läuft). Werkzeuge lädt der Server selbst herunter.
 2. **Weitere PCs**: dieselbe Setup-Datei installieren → „Mit einem AutoComp-Server verbinden“ → Name/IP des Servers → Fingerabdruck mit dem auf dem Server (Einstellungen → Verbindung) vergleichen → anmelden.
-3. Benutzer legt ein Administrator unter **Benutzer** an.
+3. **Mac** (M1 und neuer): `AutoComp-mac-Portable.zip` aus der Release laden, entpacken, `AutoComp.app` in „Programme“ ziehen. Die App ist nicht von Apple signiert: beim ersten Öffnen blockiert macOS sie – unter **Systemeinstellungen → Datenschutz & Sicherheit → „Dennoch öffnen“** freigeben. Meldet macOS „beschädigt“, einmal im Terminal `xattr -dr com.apple.quarantine /Applications/AutoComp.app` ausführen. Danach wie unter 2. verbinden; Updates installiert die App selbst.
+4. Benutzer legt ein Administrator unter **Benutzer** an.
 
 Pfade (überwachte Ordner, Ausgabe, Dateien) gelten immer **auf dem Server**. Netzlaufwerke als UNC-Pfad angeben (`\\nas\videos`) – Laufwerksbuchstaben aus der Windows-Anmeldung gibt es für den Server nicht.
 
 ## Entwickeln
 ```
 dotnet test
-dotnet run --project src/AutoComp            # App
+dotnet run --project src/AutoComp            # App (Windows)
+dotnet run --project src/AutoComp.Mac        # Mac-App (läuft zum Testen auch unter Windows)
 src\AutoComp\bin\Debug\net10.0-windows\AutoComp.exe --server
 ```
 Zum Testen ohne echte Daten `AUTOCOMP_DB` auf eine Test-Datenbank setzen (gilt für Server und App).
@@ -30,7 +32,7 @@ Zum Testen ohne echte Daten `AUTOCOMP_DB` auf eine Test-Datenbank setzen (gilt f
 Daten (Einstellungen, Protokoll, Statistik, Benutzer): `%AppData%\AutoComp\autocomp.db` (SQLite; bleibt bei Updates, Neuinstallation und Deinstallation erhalten), dazu `server.pfx` (Zertifikat) und `client.json` (Verbindung der App) · Werkzeuge: `%LocalAppData%\AutoComp\tools`
 
 ## Release
-Tag pushen: `git tag v2.0.0 && git push --tags` → der Workflow baut `AutoComp-win-Setup.exe` und veröffentlicht die Release.
+Tag pushen: `git tag v2.0.0 && git push --tags` → der Workflow baut `AutoComp-win-Setup.exe` (Windows) und danach auf einem Mac-Runner `AutoComp-mac-Portable.zip` (Kanal `mac`) in dieselbe Release.
 
 Lokal: `dotnet publish src/AutoComp -c Release -r win-x64 --self-contained -o publish` und
 `dotnet vpk pack -u AutoComp -v 2.0.0 -p publish -e AutoComp.exe --shortcuts Desktop,StartMenuRoot -i src/AutoComp/Assets/autocomp.ico -o releases`.

@@ -1,0 +1,45 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="AutoComp.Mac.ConnectWindow"
+        Title="AutoComp verbinden" Width="520" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterScreen">
+    <StackPanel Margin="24">
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+            <Image Source="avares://AutoComp/Assets/autocomp.png" Width="40" Height="40" Margin="0,0,12,0" />
+            <TextBlock Text="Mit einem AutoComp-Server verbinden" Classes="Heading" FontSize="20" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <StackPanel x:Name="AddressPanel">
+            <TextBlock Classes="Secondary"
+                       Text="Der Server ist der Windows-PC, der die Videos komprimiert. Name oder IP-Adresse eingeben (optional mit :Port)." />
+            <TextBlock Text="Server" Classes="Label" />
+            <TextBox x:Name="AddressBox" PlaceholderText="z.B. homeserver oder 192.168.1.10" />
+            <Button x:Name="AddressButton" Content="Weiter" Classes="accent" Margin="0,16,0,0" Click="OnAddress" IsDefault="True" />
+        </StackPanel>
+
+        <StackPanel x:Name="FingerprintPanel" IsVisible="False">
+            <TextBlock x:Name="FingerprintIntro" TextWrapping="Wrap" />
+            <SelectableTextBlock x:Name="FingerprintText" FontFamily="Menlo, Consolas, monospace" FontSize="12" TextWrapping="Wrap" Margin="0,12" />
+            <TextBlock Classes="Secondary"
+                       Text="Vergleiche ihn mit der Anzeige auf dem Server (AutoComp → Einstellungen → Verbindung). Nur verbinden, wenn er übereinstimmt." />
+            <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                <Button Content="Stimmt überein – verbinden" Classes="accent" Click="OnTrust" Margin="0,0,8,0" />
+                <Button Content="Abbrechen" Click="OnBack" />
+            </StackPanel>
+        </StackPanel>
+
+        <StackPanel x:Name="LoginPanel" IsVisible="False">
+            <TextBlock x:Name="LoginIntro" Classes="Secondary" />
+            <TextBlock Text="Benutzername" Classes="Label" />
+            <TextBox x:Name="LoginName" />
+            <TextBlock Text="Passwort" Classes="Label" />
+            <TextBox x:Name="LoginPassword" PasswordChar="●" />
+            <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                <Button x:Name="LoginButton" Content="Anmelden" Classes="accent" Click="OnLogin" IsDefault="True" Margin="0,0,8,0" />
+                <Button Content="Anderer Server" Click="OnBack" />
+            </StackPanel>
+        </StackPanel>
+
+        <TextBlock x:Name="Status" TextWrapping="Wrap" Margin="0,16,0,0" IsVisible="False" />
+    </StackPanel>
+</Window>

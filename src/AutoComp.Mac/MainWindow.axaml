@@ -1,0 +1,399 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:AutoComp.Mac"
+        x:Class="AutoComp.Mac.MainWindow"
+        Title="AutoComp – automatische Videokomprimierung" Width="1150" Height="760" MinWidth="820" MinHeight="520"
+        WindowStartupLocation="CenterScreen">
+    <Grid ColumnDefinitions="210,*">
+        <!-- Navigation: Reihenfolge = MainWindow.Pages -->
+        <Grid RowDefinitions="*,Auto">
+            <ListBox x:Name="Nav" Margin="8" Background="Transparent" SelectedIndex="0" SelectionChanged="OnNavigate">
+                <ListBoxItem Content="☰  Warteschlange" />
+                <ListBoxItem Content="▶  Profile" />
+                <ListBoxItem Content="📁  Ordner &amp; Ausgabe" />
+                <ListBoxItem Content="📊  Statistik" />
+                <ListBoxItem Content="🕘  Protokoll" />
+                <ListBoxItem x:Name="UsersNav" Content="👥  Benutzer" IsVisible="False" />
+                <ListBoxItem Content="⚙  Einstellungen" />
+            </ListBox>
+            <TextBlock x:Name="FooterText" Grid.Row="1" Classes="Secondary" FontSize="12" Margin="20,0,8,16" />
+        </Grid>
+
+        <Grid Grid.Column="1" RowDefinitions="Auto,*" Margin="8,12,16,16">
+            <StackPanel>
+                <Border x:Name="ConnectionBar" Classes="Card" Padding="16,10" Margin="0,0,0,12" IsVisible="False">
+                    <DockPanel>
+                        <Button x:Name="ReloginButton" DockPanel.Dock="Right" Content="Neu anmelden" Classes="accent" Click="OnRelogin" Margin="12,0,0,0" />
+                        <TextBlock x:Name="ConnectionBarText" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    </DockPanel>
+                </Border>
+                <Border x:Name="UpdateBar" Classes="Card" Padding="16,10" Margin="0,0,0,12" IsVisible="False">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="✕" ToolTip.Tip="Später" Click="OnDismissUpdate" />
+                        <Button x:Name="ApplyUpdateButton" DockPanel.Dock="Right" Content="Jetzt aktualisieren &amp; neu starten" Classes="accent" Click="OnApplyUpdate" Margin="12,0,4,0" />
+                        <TextBlock x:Name="UpdateText" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    </DockPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- Warteschlange -->
+            <DockPanel x:Name="QueuePage" Grid.Row="1">
+                <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+                    <Button Content="Dateien hinzufügen" Classes="accent" Click="OnAddFiles" Margin="0,0,8,0" />
+                    <Button Content="Ordner jetzt scannen" Click="OnScan" Margin="0,0,8,0" />
+                    <Button x:Name="PauseButton" Content="Pausieren" Click="OnPause" Margin="0,0,8,0" />
+                    <Button Content="Erledigte entfernen" Click="OnClearFinished" />
+                </WrapPanel>
+                <Panel>
+                    <TextBlock x:Name="EmptyHint" Classes="Secondary" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               Text="„Dateien hinzufügen“ (Pfade auf dem Server) – oder einen überwachten Ordner einrichten." />
+                    <ScrollViewer>
+                        <ItemsControl x:Name="JobList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Classes="Card" Margin="0,0,0,8" Padding="14,10">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Input}" />
+                                                <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Margin="0,2,0,0"
+                                                           Classes.ok="{Binding State, Converter={x:Static local:Converters.Is}, ConverterParameter=Done}"
+                                                           Classes.err="{Binding State, Converter={x:Static local:Converters.Is}, ConverterParameter=Failed}"
+                                                           Classes.warn="{Binding State, Converter={x:Static local:Converters.Is}, ConverterParameter=Canceled}" />
+                                                <TextBlock Text="{Binding Detail}" Classes="Secondary" FontSize="12"
+                                                           IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                                <TextBlock Text="{Binding User, StringFormat='hinzugefügt von {0}'}" Classes="Secondary" FontSize="12"
+                                                           IsVisible="{Binding User, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                                <ProgressBar Value="{Binding Progress}" Maximum="100" Margin="0,6,0,0" MinHeight="3" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                                <Button Content="🕘" ToolTip.Tip="Protokoll zu dieser Datei" Click="OnShowJobLog" Margin="0,0,4,0" />
+                                                <Button Content="✕" ToolTip.Tip="Abbrechen" Click="OnCancelJob" IsVisible="{Binding !IsFinished}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Panel>
+            </DockPanel>
+
+            <!-- Profile -->
+            <Grid x:Name="ProfilesPage" Grid.Row="1" ColumnDefinitions="260,*" IsVisible="False">
+                <DockPanel Margin="0,0,12,0">
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+                        <Button Content="Neu" Click="OnAddProfile" Margin="0,0,8,0" />
+                        <Button Content="Löschen" Click="OnDeleteProfile" />
+                    </StackPanel>
+                    <TextBlock DockPanel.Dock="Bottom" Classes="Secondary" FontSize="12" Margin="0,8,0,0"
+                               Text="Das erste Profil, dessen Dateiendungen passen, wird verwendet." />
+                    <ListBox x:Name="ProfileList" SelectionChanged="OnProfileSelected">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate><TextBlock Text="{Binding Name}" /></DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+                <ScrollViewer Grid.Column="1">
+                    <Border x:Name="ProfileEditor" Classes="Card">
+                        <StackPanel>
+                            <TextBlock Text="Name" Classes="Label" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding Name}" />
+                            <TextBlock Text="Eingangs-Container (Dateiendungen, kommagetrennt)" Classes="Label" />
+                            <TextBox Text="{Binding Extensions}" PlaceholderText="mkv, mp4, mov" />
+                            <TextBlock Text="Werkzeug" Classes="Label" />
+                            <ComboBox x:Name="EngineBox" SelectedItem="{Binding Engine}" SelectionChanged="OnEngineChanged" MinWidth="200" />
+                            <Border x:Name="PresetCard" Classes="Card" Margin="0,12,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="HandBrake-Preset (JSON)" FontWeight="SemiBold" />
+                                    <TextBlock Classes="Secondary" FontSize="12" Margin="0,4,0,8"
+                                               Text="In der HandBrake-Oberfläche unter Voreinstellungen → Exportieren gespeicherte Datei einspielen. Argumente unten ergänzen bzw. überschreiben einzelne Werte des Presets." />
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Content="JSON-Preset importieren …" Click="OnImportPreset" Margin="0,0,8,0" />
+                                        <Button x:Name="RemovePresetButton" Content="Entfernen" Click="OnRemovePreset" />
+                                    </StackPanel>
+                                    <StackPanel x:Name="PresetChoice" Margin="0,10,0,0">
+                                        <TextBlock x:Name="PresetFileText" Classes="Secondary" FontSize="12" />
+                                        <ComboBox x:Name="PresetBox" SelectedItem="{Binding PresetName}" Margin="0,4,0,0" MinWidth="260" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="Argumente" Classes="Label" />
+                            <TextBox Text="{Binding Args}" FontFamily="Menlo, Consolas, monospace" />
+                            <TextBlock x:Name="ArgsHint" Classes="Secondary" FontSize="12" Margin="0,4,0,0" />
+                            <TextBlock Text="Ausgabe-Container" Classes="Label" />
+                            <TextBox Text="{Binding OutputExtension}" PlaceholderText="mkv" Width="160" HorizontalAlignment="Left" />
+                            <TextBlock Text="Nach dem Komprimieren: Tag setzen (ffmpeg, key=value)" Classes="Label" />
+                            <TextBox Text="{Binding Tag}" PlaceholderText="comment=autocomp  (leer = kein Tag)" />
+                            <TextBlock Classes="Secondary" FontSize="12" Margin="0,4,0,0"
+                                       Text="Dateien, die diesen Tag bereits tragen, werden nicht erneut komprimiert." />
+                            <TextBlock Text="Umbenennen" Classes="Label" />
+                            <TextBox x:Name="PatternBox" Text="{Binding RenamePattern}" PlaceholderText="{}{name}_komprimiert" TextChanged="OnPatternChanged" />
+                            <TextBlock x:Name="PatternPreview" Classes="Secondary" FontSize="12" Margin="0,4,0,0" />
+                        </StackPanel>
+                    </Border>
+                </ScrollViewer>
+            </Grid>
+
+            <!-- Ordner & Ausgabe -->
+            <ScrollViewer x:Name="FoldersPage" Grid.Row="1" IsVisible="False">
+                <StackPanel>
+                    <Border Classes="Card">
+                        <StackPanel>
+                            <TextBlock Text="Überwachte Ordner" Classes="Heading" />
+                            <TextBlock Classes="Secondary" Margin="0,4,0,8"
+                                       Text="Der Server komprimiert neue Videos in diesen Ordnern automatisch – auch wenn keine App geöffnet ist. Pfade gelten auf dem Server; Netzlaufwerke als UNC-Pfad (\\server\freigabe)." />
+                            <ItemsControl x:Name="FolderList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,2">
+                                            <TextBlock Text="{Binding Path}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Path}" />
+                                            <CheckBox Grid.Column="1" Content="Unterordner" IsChecked="{Binding Recursive}" Margin="12,0" />
+                                            <Button Grid.Column="2" Content="🗑" ToolTip.Tip="Entfernen" Click="OnRemoveFolder" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Button Content="Ordner hinzufügen" Click="OnAddFolder" Margin="0,8,0,0" />
+                        </StackPanel>
+                    </Border>
+                    <Border Classes="Card" Margin="0,12,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Ausgabe" Classes="Heading" />
+                            <TextBlock Text="Ausgabeordner (leer = neben der Originaldatei)" Classes="Label" />
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBox x:Name="OutputBox" PlaceholderText="neben der Originaldatei" LostFocus="OnOutputEdited" />
+                                <Button Grid.Column="1" Content="📁" Margin="8,0,0,0" Click="OnPickOutput" />
+                            </Grid>
+                            <ToggleSwitch x:Name="DeleteOriginalSwitch" Content="Original nach Erfolg in den Papierkorb verschieben (nur lokale Laufwerke)" Margin="0,16,0,0" IsCheckedChanged="OnOutputEdited" />
+                            <ToggleSwitch x:Name="DiscardSwitch" Content="Ergebnis verwerfen, wenn es nicht kleiner als das Original ist" Margin="0,4,0,0" IsCheckedChanged="OnOutputEdited" />
+                            <TextBlock Text="Mindestgröße (MB) – kleinere Dateien werden übersprungen" Classes="Label" />
+                            <NumericUpDown x:Name="MinSizeBox" Minimum="0" Increment="1" Width="160" HorizontalAlignment="Left" ValueChanged="OnOutputEdited" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Statistik -->
+            <DockPanel x:Name="StatsPage" Grid.Row="1" IsVisible="False">
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,12">
+                    <ComboBox x:Name="StatsPeriodBox" Width="190" SelectedIndex="0" SelectionChanged="OnStatsPeriodChanged">
+                        <ComboBoxItem Content="Gesamt" />
+                        <ComboBoxItem Content="Dieses Jahr" />
+                        <ComboBoxItem Content="Letzte 30 Tage" />
+                        <ComboBoxItem Content="Letzte 7 Tage" />
+                    </ComboBox>
+                    <TextBlock x:Name="StatsDbText" Classes="Secondary" VerticalAlignment="Center" Margin="16,0,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <UniformGrid DockPanel.Dock="Top" Columns="4" Margin="0,0,0,12">
+                    <Border Classes="Card" Margin="0,0,8,0"><StackPanel><TextBlock Text="Komprimiert" Classes="Secondary" /><TextBlock x:Name="KpiFiles" Classes="Kpi" /><TextBlock x:Name="KpiFilesSub" Classes="Secondary" /></StackPanel></Border>
+                    <Border Classes="Card" Margin="0,0,8,0"><StackPanel><TextBlock Text="Eingespart" Classes="Secondary" /><TextBlock x:Name="KpiSaved" Classes="Kpi" /><TextBlock x:Name="KpiSavedSub" Classes="Secondary" /></StackPanel></Border>
+                    <Border Classes="Card" Margin="0,0,8,0"><StackPanel><TextBlock Text="Ø Größe danach" Classes="Secondary" /><TextBlock x:Name="KpiRatio" Classes="Kpi" /><TextBlock x:Name="KpiRatioSub" Classes="Secondary" /></StackPanel></Border>
+                    <Border Classes="Card"><StackPanel><TextBlock Text="Rechenzeit" Classes="Secondary" /><TextBlock x:Name="KpiTime" Classes="Kpi" /><TextBlock x:Name="KpiTimeSub" Classes="Secondary" /></StackPanel></Border>
+                </UniformGrid>
+                <TabControl>
+                    <TabItem Header="Nach Profil">
+                        <DockPanel>
+                            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,80,100,100,100,80" Margin="12,4">
+                                <TextBlock Text="Profil" FontWeight="SemiBold" /><TextBlock Grid.Column="1" Text="Dateien" FontWeight="SemiBold" />
+                                <TextBlock Grid.Column="2" Text="Vorher" FontWeight="SemiBold" /><TextBlock Grid.Column="3" Text="Nachher" FontWeight="SemiBold" />
+                                <TextBlock Grid.Column="4" Text="Eingespart" FontWeight="SemiBold" /><TextBlock Grid.Column="5" Text="Ø Größe" FontWeight="SemiBold" />
+                            </Grid>
+                            <ListBox x:Name="StatsProfileList">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid ColumnDefinitions="*,80,100,100,100,80">
+                                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" /><TextBlock Grid.Column="1" Text="{Binding Files}" />
+                                            <TextBlock Grid.Column="2" Text="{Binding BeforeText}" /><TextBlock Grid.Column="3" Text="{Binding AfterText}" />
+                                            <TextBlock Grid.Column="4" Text="{Binding SavedText}" /><TextBlock Grid.Column="5" Text="{Binding RatioText}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </DockPanel>
+                    </TabItem>
+                    <TabItem Header="Nach Monat">
+                        <DockPanel>
+                            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,80,100,100,100,80" Margin="12,4">
+                                <TextBlock Text="Monat" FontWeight="SemiBold" /><TextBlock Grid.Column="1" Text="Dateien" FontWeight="SemiBold" />
+                                <TextBlock Grid.Column="2" Text="Vorher" FontWeight="SemiBold" /><TextBlock Grid.Column="3" Text="Nachher" FontWeight="SemiBold" />
+                                <TextBlock Grid.Column="4" Text="Eingespart" FontWeight="SemiBold" /><TextBlock Grid.Column="5" Text="Ø Größe" FontWeight="SemiBold" />
+                            </Grid>
+                            <ListBox x:Name="StatsMonthList">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid ColumnDefinitions="*,80,100,100,100,80">
+                                            <TextBlock Text="{Binding Name}" /><TextBlock Grid.Column="1" Text="{Binding Files}" />
+                                            <TextBlock Grid.Column="2" Text="{Binding BeforeText}" /><TextBlock Grid.Column="3" Text="{Binding AfterText}" />
+                                            <TextBlock Grid.Column="4" Text="{Binding SavedText}" /><TextBlock Grid.Column="5" Text="{Binding RatioText}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </DockPanel>
+                    </TabItem>
+                    <TabItem Header="Verlauf">
+                        <DockPanel>
+                            <Grid DockPanel.Dock="Top" ColumnDefinitions="115,*,150,95,85,85,70,85" Margin="12,4">
+                                <TextBlock Text="Zeit" FontWeight="SemiBold" /><TextBlock Grid.Column="1" Text="Datei" FontWeight="SemiBold" />
+                                <TextBlock Grid.Column="2" Text="Profil" FontWeight="SemiBold" /><TextBlock Grid.Column="3" Text="Ergebnis" FontWeight="SemiBold" />
+                                <TextBlock Grid.Column="4" Text="Vorher" FontWeight="SemiBold" /><TextBlock Grid.Column="5" Text="Nachher" FontWeight="SemiBold" />
+                                <TextBlock Grid.Column="6" Text="Größe" FontWeight="SemiBold" /><TextBlock Grid.Column="7" Text="Dauer" FontWeight="SemiBold" />
+                            </Grid>
+                            <ListBox x:Name="StatsJobList">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid ColumnDefinitions="115,*,150,95,85,85,70,85" ToolTip.Tip="{Binding Status}">
+                                            <TextBlock Text="{Binding Finished, StringFormat='dd.MM.yy HH:mm'}" />
+                                            <TextBlock Grid.Column="1" Text="{Binding FileName}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding File}" />
+                                            <TextBlock Grid.Column="2" Text="{Binding Profile}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Grid.Column="3" Text="{Binding State}" /><TextBlock Grid.Column="4" Text="{Binding InText}" />
+                                            <TextBlock Grid.Column="5" Text="{Binding OutText}" /><TextBlock Grid.Column="6" Text="{Binding RatioText}" />
+                                            <TextBlock Grid.Column="7" Text="{Binding DurationText}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </DockPanel>
+                    </TabItem>
+                </TabControl>
+            </DockPanel>
+
+            <!-- Protokoll -->
+            <DockPanel x:Name="LogPage" Grid.Row="1" IsVisible="False">
+                <WrapPanel DockPanel.Dock="Top">
+                    <TextBox x:Name="LogSearch" Width="280" PlaceholderText="Suchen (Meldung, Datei, Benutzer) …" Margin="0,0,8,8" TextChanged="OnLogSearchChanged" />
+                    <ComboBox x:Name="LogLevelBox" Width="200" Margin="0,0,8,8" SelectedIndex="1" SelectionChanged="OnLogFilterChanged">
+                        <ComboBoxItem Content="Alles inkl. Details" />
+                        <ComboBoxItem Content="Info und höher" />
+                        <ComboBoxItem Content="Warnungen und Fehler" />
+                        <ComboBoxItem Content="Nur Fehler" />
+                    </ComboBox>
+                    <ComboBox x:Name="LogAreaBox" Width="170" Margin="0,0,8,8" SelectionChanged="OnLogFilterChanged" />
+                    <ComboBox x:Name="LogPeriodBox" Width="150" Margin="0,0,8,8" SelectedIndex="1" SelectionChanged="OnLogFilterChanged">
+                        <ComboBoxItem Content="Heute" />
+                        <ComboBoxItem Content="Letzte 7 Tage" />
+                        <ComboBoxItem Content="Alle (30 Tage)" />
+                    </ComboBox>
+                    <Button Content="Filter zurücksetzen" Margin="0,0,8,8" Click="OnLogReset" />
+                </WrapPanel>
+                <TextBlock x:Name="LogCount" DockPanel.Dock="Top" Classes="Secondary" Margin="0,0,0,6" />
+                <SelectableTextBlock x:Name="LogDetail" DockPanel.Dock="Bottom" Height="120" Margin="0,8,0,0" TextWrapping="Wrap"
+                                     FontFamily="Menlo, Consolas, monospace" FontSize="12" />
+                <Grid DockPanel.Dock="Top" ColumnDefinitions="120,85,120,110,180,*" Margin="12,4">
+                    <TextBlock Text="Zeit" FontWeight="SemiBold" /><TextBlock Grid.Column="1" Text="Stufe" FontWeight="SemiBold" />
+                    <TextBlock Grid.Column="2" Text="Bereich" FontWeight="SemiBold" /><TextBlock Grid.Column="3" Text="Benutzer" FontWeight="SemiBold" />
+                    <TextBlock Grid.Column="4" Text="Datei" FontWeight="SemiBold" /><TextBlock Grid.Column="5" Text="Meldung" FontWeight="SemiBold" />
+                </Grid>
+                <ListBox x:Name="LogList" SelectionChanged="OnLogSelected">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid ColumnDefinitions="120,85,120,110,180,*">
+                                <TextBlock Text="{Binding Time, StringFormat='dd.MM. HH:mm:ss'}" />
+                                <TextBlock Grid.Column="1" Text="{Binding Level}"
+                                           Classes.err="{Binding Level, Converter={x:Static local:Converters.Is}, ConverterParameter=Fehler}"
+                                           Classes.warn="{Binding Level, Converter={x:Static local:Converters.Is}, ConverterParameter=Warnung}"
+                                           Classes.dim="{Binding Level, Converter={x:Static local:Converters.Is}, ConverterParameter=Detail}" />
+                                <TextBlock Grid.Column="2" Text="{Binding Area}" />
+                                <TextBlock Grid.Column="3" Text="{Binding User}" />
+                                <TextBlock Grid.Column="4" Text="{Binding FileName}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding File}" />
+                                <TextBlock Grid.Column="5" Text="{Binding FirstLine}" TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+
+            <!-- Benutzer (Administrator) -->
+            <Grid x:Name="UsersPage" Grid.Row="1" ColumnDefinitions="*,320" IsVisible="False">
+                <DockPanel Margin="0,0,12,0">
+                    <Grid DockPanel.Dock="Top" ColumnDefinitions="*,130,100" Margin="12,4">
+                        <TextBlock Text="Name" FontWeight="SemiBold" /><TextBlock Grid.Column="1" Text="Rolle" FontWeight="SemiBold" />
+                        <TextBlock Grid.Column="2" Text="Angelegt" FontWeight="SemiBold" />
+                    </Grid>
+                    <ListBox x:Name="UserList" SelectionChanged="OnUserSelected">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid ColumnDefinitions="*,130,100">
+                                    <TextBlock Text="{Binding Name}" /><TextBlock Grid.Column="1" Text="{Binding Role}" />
+                                    <TextBlock Grid.Column="2" Text="{Binding Created, StringFormat='dd.MM.yyyy'}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+                <Border Grid.Column="1" Classes="Card" VerticalAlignment="Top">
+                    <StackPanel>
+                        <TextBlock x:Name="UserFormTitle" Text="Neuer Benutzer" Classes="Heading" />
+                        <TextBlock Text="Name" Classes="Label" />
+                        <TextBox x:Name="UserNameBox" />
+                        <TextBlock Text="Rolle" Classes="Label" />
+                        <ComboBox x:Name="UserRoleBox" MinWidth="200" />
+                        <TextBlock Classes="Secondary" FontSize="12" Margin="0,4,0,0"
+                                   Text="Administratoren verwalten zusätzlich Benutzer, Werkzeuge und Server-Updates." />
+                        <TextBlock x:Name="UserPasswordLabel" Text="Passwort (mind. 8 Zeichen)" Classes="Label" />
+                        <TextBox x:Name="UserPasswordBox" PasswordChar="●" />
+                        <WrapPanel Margin="0,16,0,0">
+                            <Button Content="Speichern" Classes="accent" Click="OnSaveUser" Margin="0,0,8,8" />
+                            <Button Content="Neu" Click="OnNewUser" Margin="0,0,8,8" />
+                            <Button x:Name="UserDeleteButton" Content="Löschen" Click="OnDeleteUser" Margin="0,0,0,8" />
+                        </WrapPanel>
+                        <TextBlock x:Name="UserStatus" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Einstellungen -->
+            <ScrollViewer x:Name="SettingsPage" Grid.Row="1" IsVisible="False">
+                <StackPanel>
+                    <Border Classes="Card">
+                        <StackPanel>
+                            <TextBlock Text="Verbindung" Classes="Heading" />
+                            <TextBlock x:Name="ConnectionText" Classes="Secondary" Margin="0,4,0,0" />
+                            <TextBlock Text="Fingerabdruck des Servers" Classes="Label" />
+                            <SelectableTextBlock x:Name="FingerprintText" TextWrapping="Wrap" FontFamily="Menlo, Consolas, monospace" FontSize="12" />
+                            <Button Content="Abmelden" Click="OnLogout" Margin="0,12,0,0" />
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="ToolsCard" Classes="Card" Margin="0,12,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Werkzeuge auf dem Server" Classes="Heading" />
+                            <TextBlock x:Name="ToolsHint" Classes="Secondary" Text="Nur Administratoren können die Werkzeuge ändern." />
+                            <TextBlock Text="HandBrakeCLI.exe" Classes="Label" />
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBox x:Name="HandBrakeBox" LostFocus="OnToolsEdited" />
+                                <Button x:Name="PickHandBrakeButton" Grid.Column="1" Content="📁" Margin="8,0,0,0" Click="OnPickHandBrake" />
+                            </Grid>
+                            <TextBlock Text="ffmpeg.exe (ffprobe.exe muss im selben Ordner liegen)" Classes="Label" />
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBox x:Name="FfmpegBox" LostFocus="OnToolsEdited" />
+                                <Button x:Name="PickFfmpegButton" Grid.Column="1" Content="📁" Margin="8,0,0,0" Click="OnPickFfmpeg" />
+                            </Grid>
+                            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                <Button x:Name="DownloadButton" Content="Aktuelle Versionen herunterladen" Click="OnDownloadTools" />
+                                <TextBlock x:Name="DownloadStatus" Classes="Secondary" VerticalAlignment="Center" Margin="12,0,0,0" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border Classes="Card" Margin="0,12,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Darstellung (nur dieser Mac)" Classes="Heading" />
+                            <TextBlock Text="Design" Classes="Label" />
+                            <ComboBox x:Name="ThemeBox" Width="200" SelectionChanged="OnThemeChanged" />
+                        </StackPanel>
+                    </Border>
+                    <Border Classes="Card" Margin="0,12,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Updates" Classes="Heading" />
+                            <TextBlock x:Name="VersionText" Classes="Secondary" Margin="0,4,0,8" />
+                            <WrapPanel>
+                                <Button Content="Nach Updates suchen" Click="OnCheckUpdates" Margin="0,0,8,0" />
+                                <Button x:Name="ServerUpdateButton" Content="Server jetzt aktualisieren" Classes="accent" Click="OnUpdateServer" IsVisible="False" Margin="0,0,8,0" />
+                                <TextBlock x:Name="UpdateStatus" Classes="Secondary" VerticalAlignment="Center" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</Window>

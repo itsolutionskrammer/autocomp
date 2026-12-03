@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-AutoComp is a Windows app (C# / .NET 10 WPF + WPF-UI) that automatically compresses videos with HandBrakeCLI or ffmpeg. Since 2.0 it is **server/client**: one PC runs a headless server (Kestrel + SignalR) that owns the queue, settings and data; any number of PCs control it through the WPF client. UI text, log messages, and code comments are German.
+AutoComp is a Windows app (C# / .NET 10 WPF + WPF-UI) that automatically compresses videos with HandBrakeCLI or ffmpeg. Since 2.0 it is **server/client**: one Windows PC runs a headless server (Kestrel + SignalR) that owns the queue, settings and data; any number of PCs control it through the WPF client, Macs (Apple Silicon) through an Avalonia client. UI text, log messages, and code comments are German.
 
 ## Commands
 
@@ -10,13 +10,16 @@ AutoComp is a Windows app (C# / .NET 10 WPF + WPF-UI) that automatically compres
 dotnet build
 dotnet test                                                     # xunit, src/AutoComp.Tests
 dotnet test --filter "FullyQualifiedName~Server_TwoClients"     # single test
-dotnet run --project src/AutoComp                               # client
+dotnet run --project src/AutoComp                               # Windows client
+dotnet run --project src/AutoComp.Mac                           # Mac client (also runs on Windows for testing)
 ```
 
 - **Dev server without touching real data:** set `AUTOCOMP_DB` to a test path (it moves `Db.Dir`, i.e. DB, `server.pfx`, `client.json`), then run `AutoComp.exe --server` from `bin\Debug`. A client started with the same `AUTOCOMP_DB` connects to `localhost`.
 - **Starting the dev client:** it exits silently while another client (e.g. an installed AutoComp) is running, because of the single-instance mutex `AutoComp.SingleInstance`; a second start only signals `AutoComp.ShowWindow`. For UI tests, host `App` in a harness project instead of going through `Program.Main`.
 - **Releasing:** push a tag `vX.Y.Z`.
   - `.github/workflows/release.yml` takes the version from the tag (the csproj `<Version>` is ignored), runs `dotnet publish` (self-contained, win-x64), `vpk pack` (Velopack, Desktop + Start-menu shortcuts, icon), and `vpk upload github`.
+  - Then a `macos-latest` job publishes `AutoComp.Mac` for osx-arm64, `vpk bundle` → ad-hoc `codesign` (no Apple developer account) → `vpk pack --channel mac` and uploads with `--merge` into the same release. The `mac` channel keeps its file names apart from Windows'. `vpk pack` for macOS only runs on macOS.
+  - **Testing the Mac client on Windows** against a dev server: port 8765 may be taken by the user's real server – host `ServerHost.Build(otherPort)` in a harness with `AUTOCOMP_DB` pointing to test data instead of `AutoComp.exe --server`.
   - `vpk` is a local dotnet tool (`dotnet tool restore`).
 - **Git on Windows PowerShell 5.1:** pass commit messages with `git commit -F <file>`. Inline here-strings containing double quotes break and the commit silently fails.
 
@@ -28,7 +31,9 @@ dotnet run --project src/AutoComp                               # client
 - `--tray` (1.x autostart entry) → deletes the HKCU Run value and exits.
 - otherwise the client: `App.OnStartup` loads `ClientConfig`, shows `ConnectWindow` if there is no token, then `MainWindow(new ServerConnection(config))`. `--restart` waits for the old instance's mutex (used after logout/relogin).
 
-**Server** (`Server/`):
+**Projects:** `AutoComp.Core` (net10.0, no UI): processing (`Db`, `Encoder`, `JobQueue`, `Log`, `Settings`, `Stats`, `Tools`, `Users`), `Protocol` and the client connection (`ServerConnection`, `ClientConfig`). `AutoComp` (WPF, net10.0-windows): server hosting (`Server/`), setup, Windows client. `AutoComp.Mac` (Avalonia): Mac client, same pages as the WPF client in its own XAML – a client change usually has to be made in both.
+
+**Server** (`src/AutoComp/Server/`):
 - `ServerHost.Build(port)` wires everything (also used by the integration test). `/api/info` (public), `/api/login` (name+password → token), `/hub` (token required: middleware checks header or `access_token` query).
 - `AuthFilter` (hub filter) re-validates the token on **every** call, stores the user in `Context.Items["user"]` and sets `Log.CurrentUser`; maps expected exceptions to `HubException` with the German message.
 - `ServerState`: shared `Settings` + `JobQueue`; forwards `JobAdded/JobRemoved`, `Job.PropertyChanged` (batched every 250 ms), `Log.Written`, `Stats.Changed`, pause, settings and tool progress to all clients (`Protocol.*` method names). `Send` must never throw (it runs inside `Log.Write`).
@@ -36,9 +41,11 @@ dotnet run --project src/AutoComp                               # client
 - `Users`: PBKDF2 (210k, SHA-256), tokens random 32 bytes stored only as SHA-256 with 30-day sliding expiry, in-memory lockout after 5 failures, at least one admin must remain. Roles `Administrator` / `Benutzer`.
 - Certificate: self-signed, created on first start, `Db.Dir\server.pfx` DPAPI-protected. Clients pin its SHA-256 fingerprint (`ServerHost.Fingerprint`); loopback is trusted without asking.
 
-**Client** (`Client/`):
-- `ServerConnection`: `HubConnection` with pinning + endless reconnect; mirrors `Jobs` (client-side `Job` objects), `LogEntries`, a local editable `Settings` copy. Incoming `SettingsChanged` replaces the copy only if it has no unsaved edits; `SaveSettings` sends it and on conflict reloads the server state.
-- `ClientConfig` → `Db.Dir\client.json` (address, fingerprint, user, DPAPI-protected token, theme).
+**Client** (`AutoComp.Core/ServerConnection.cs` + `src/AutoComp/Client/`, `src/AutoComp.Mac/`):
+- `ServerConnection`: UI-framework neutral (raises events through the `SynchronizationContext` it was created on); `HubConnection` with pinning + endless reconnect; mirrors `Jobs` (client-side `Job` objects), `LogEntries`, a local editable `Settings` copy. Incoming `SettingsChanged` replaces the copy only if it has no unsaved edits; `SaveSettings` sends it and on conflict reloads the server state.
+- `ClientConfig` → `Db.Dir\client.json` (address, fingerprint, user, token, theme). Token DPAPI-protected on Windows; on macOS plain with file mode 600.
+- Hub method names are plain strings in Core/Mac (they can't reference `AutoCompHub`); renaming a hub method breaks them silently.
+- Server paths are Windows paths: on the Mac use `\`-aware helpers, not `Path.GetFileName/GetDirectoryName`.
 - `RemoteBrowser`: file/folder picker over `ListDir` on the server. Drag & drop only for UNC paths (mapped drives are translated via `WNetGetConnection`), any path on the host itself.
 - `MainWindow`: code-behind only. Nav `ListBox` index maps to `Pages` (Warteschlange, Profile, Ordner & Ausgabe, Statistik, Protokoll, Benutzer, Einstellungen) — keep both in the same order. Settings are saved on page switch and on close.
 
@@ -72,3 +79,4 @@ dotnet run --project src/AutoComp                               # client
 - **Tests and real data:** tests must never open the default DB path. Use `Db.Open(tempPath)` and set `Log.LegacyDir` before `Log.Init()`. DB tests share the static `Db` → put them in `[Collection("Db")]`. `UpdateManager` throws without `VelopackApp.Run()`, so the server creates it lazily.
 - **UI automation:** drive the app via UIAutomation/Win32 messages, never global keystrokes. `PrintWindow` captures of owned dialogs can be stale — use a screen capture. A button that opens a modal dialog blocks the UIA `Invoke` call; invoke it from a background job.
 - **XML comments** in the csproj must not contain `--`.
+- **Avalonia:** selection handlers fire during `InitializeComponent` (XAML `SelectedIndex`) – `MainWindow` assigns `_con` after it and handlers check `_con is null`. A converter returning `null` for `Foreground` makes text invisible (not "default color"); color via `Classes.x="{Binding …}"` + styles instead. Dialogs are separate top-level windows (find them by window handle in UI automation).

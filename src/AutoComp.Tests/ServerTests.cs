@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -215,10 +215,10 @@ public class ServerTests
             o.AccessTokenProvider = () => Task.FromResult(cfg.Token);
             o.HttpMessageHandlerFactory = h =>
             {
-                ((HttpClientHandler)h).ServerCertificateCustomValidationCallback = (_, c, _, _) => ServerHost.Fingerprint(c!) == cfg.Fingerprint;
+                ((HttpClientHandler)h).ServerCertificateCustomValidationCallback = (_, c, _, _) => Protocol.Fingerprint(c!) == cfg.Fingerprint;
                 return h;
             };
-            o.WebSocketConfiguration = ws => ws.RemoteCertificateValidationCallback = (_, c, _, _) => ServerHost.Fingerprint(c!) == cfg.Fingerprint;
+            o.WebSocketConfiguration = ws => ws.RemoteCertificateValidationCallback = (_, c, _, _) => Protocol.Fingerprint(c!) == cfg.Fingerprint;
         })
         .Build();
 }

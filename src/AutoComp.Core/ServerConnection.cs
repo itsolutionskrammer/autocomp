@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -9,14 +9,13 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Windows.Threading;
 using AutoComp.Server;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 
 namespace AutoComp.Client;
 
-/// <summary>Verbindungsdaten des Clients: %AppData%\AutoComp\client.json (Token per DPAPI nur für dieses Windows-Konto lesbar).</summary>
+/// <summary>Verbindungsdaten des Clients: client.json im Datenordner (Token unter Windows per DPAPI nur für dieses Konto lesbar).</summary>
 public class ClientConfig
 {
     /// <summary>host oder host:port.</summary>
@@ -32,12 +31,15 @@ public class ClientConfig
     {
         get
         {
-            try { return ProtectedToken is null ? null : Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(ProtectedToken), null, DataProtectionScope.CurrentUser)); }
+            try { return ProtectedToken is null ? null : Encoding.UTF8.GetString(Unprotect(Convert.FromBase64String(ProtectedToken))); }
             catch (Exception ex) when (ex is CryptographicException or FormatException) { return null; }
         }
-        set => ProtectedToken = value is null ? null
-            : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(value), null, DataProtectionScope.CurrentUser));
+        set => ProtectedToken = value is null ? null : Convert.ToBase64String(Protect(Encoding.UTF8.GetBytes(value)));
     }
+
+    // ponytail: auf dem Mac nur Dateirechte 600 statt Schlüsselbund – reicht für ein LAN-Token, Schlüsselbund bei Bedarf.
+    static byte[] Protect(byte[] b) => OperatingSystem.IsWindows() ? ProtectedData.Protect(b, null, DataProtectionScope.CurrentUser) : b;
+    static byte[] Unprotect(byte[] b) => OperatingSystem.IsWindows() ? ProtectedData.Unprotect(b, null, DataProtectionScope.CurrentUser) : b;
 
     [JsonIgnore] public Uri BaseUri => new($"https://{(Address.Contains(':') ? Address : $"{Address}:{Protocol.DefaultPort}")}/");
 
@@ -58,10 +60,12 @@ public class ClientConfig
     {
         Directory.CreateDirectory(Db.Dir);
         File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Json));
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(FilePath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
     }
 }
 
-/// <summary>Verbindung zum Server und clientseitige Abbilder (Jobs, Einstellungen, Protokoll) – alles auf dem UI-Thread aktualisiert.</summary>
+/// <summary>Verbindung zum Server und clientseitige Abbilder (Jobs, Einstellungen, Protokoll) – alles auf dem UI-Thread aktualisiert
+/// (dem Thread, auf dem die Verbindung erzeugt wurde; WPF und Avalonia setzen dort einen SynchronizationContext).</summary>
 public sealed class ServerConnection
 {
     public const int MaxLogEntries = 20_000;
@@ -83,7 +87,7 @@ public sealed class ServerConnection
     public event Action? Loaded, SettingsReplaced, StatsChanged, PausedChanged, ConnectionChanged;
     public event Action<string>? ToolsProgress, ServerUpdating;
 
-    readonly Dispatcher _ui = Dispatcher.CurrentDispatcher;
+    readonly SynchronizationContext _ui = SynchronizationContext.Current ?? new SynchronizationContext();
     string _serverJson = "";
 
     public ServerConnection(ClientConfig config)
@@ -116,7 +120,7 @@ public sealed class ServerConnection
             // Ungespeicherte eigene Änderungen nicht überschreiben – Speichern meldet dann den Konflikt.
             if (Settings.ToJson() == _serverJson) ReplaceSettings(json);
         });
-        Hub.On(Protocol.StatsChanged, () => _ui.BeginInvoke(() => StatsChanged?.Invoke()));
+        Hub.On(Protocol.StatsChanged, () => _ui.Post(_ => StatsChanged?.Invoke(), null));
         On<string>(Protocol.ToolsProgress, s => ToolsProgress?.Invoke(s));
         On<string>(Protocol.ServerUpdating, v => ServerUpdating?.Invoke(v));
 
@@ -130,8 +134,19 @@ public sealed class ServerConnection
         };
     }
 
-    void On<T>(string method, Action<T> handler) => Hub.On<T>(method, x => _ui.BeginInvoke(() => handler(x)));
-    Task Changed() => _ui.InvokeAsync(() => ConnectionChanged?.Invoke()).Task;
+    void On<T>(string method, Action<T> handler) => Hub.On<T>(method, x => _ui.Post(_ => handler(x), null));
+    Task Changed() => OnUi(() => ConnectionChanged?.Invoke());
+
+    Task OnUi(Action action)
+    {
+        var done = new TaskCompletionSource();
+        _ui.Post(_ =>
+        {
+            try { action(); done.SetResult(); }
+            catch (Exception ex) { done.SetException(ex); }
+        }, null);
+        return done.Task;
+    }
 
     sealed class Forever : IRetryPolicy
     {
@@ -152,9 +167,9 @@ public sealed class ServerConnection
 
     async Task Load()
     {
-        var state = await Hub.InvokeAsync<StateDto>(nameof(AutoCompHub.GetState));
-        var log = await Hub.InvokeAsync<List<LogEntry>>(nameof(AutoCompHub.GetLog), DateTime.Today.AddDays(-Log.RetentionDays));
-        await _ui.InvokeAsync(() =>
+        var state = await Hub.InvokeAsync<StateDto>("GetState");
+        var log = await Hub.InvokeAsync<List<LogEntry>>("GetLog", DateTime.Today.AddDays(-Log.RetentionDays));
+        await OnUi(() =>
         {
             Info = state.Server;
             Me = state.Me;
@@ -194,13 +209,13 @@ public sealed class ServerConnection
         if (json == _serverJson || !IsConnected) return null;
         try
         {
-            Settings.Revision = await Hub.InvokeAsync<int>(nameof(AutoCompHub.SaveSettings), json);
+            Settings.Revision = await Hub.InvokeAsync<int>("SaveSettings", json);
             _serverJson = Settings.ToJson();
             return null;
         }
         catch (HubException ex)
         {
-            ReplaceSettings((await Hub.InvokeAsync<StateDto>(nameof(AutoCompHub.GetState))).Settings);
+            ReplaceSettings((await Hub.InvokeAsync<StateDto>("GetState")).Settings);
             return Clean(ex);
         }
     }
@@ -216,7 +231,7 @@ public sealed class ServerConnection
     // ---------- Vor der Verbindung: Server prüfen, anmelden ----------
 
     static bool Matches(X509Certificate? cert, string fingerprint) =>
-        cert is not null && ServerHost.Fingerprint(cert).Equals(fingerprint, StringComparison.OrdinalIgnoreCase);
+        cert is not null && Protocol.Fingerprint(cert).Equals(fingerprint, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Fragt den Server ab und liefert seinen Fingerabdruck – noch ohne ihm zu vertrauen (es wird nichts Geheimes gesendet).</summary>
     public static async Task<(ServerInfo Info, string Fingerprint)> Probe(ClientConfig config)
@@ -224,7 +239,7 @@ public sealed class ServerConnection
         string? seen = null;
         using var http = new HttpClient(new HttpClientHandler
         {
-            ServerCertificateCustomValidationCallback = (_, cert, _, _) => { seen = cert is null ? null : ServerHost.Fingerprint(cert); return cert is not null; },
+            ServerCertificateCustomValidationCallback = (_, cert, _, _) => { seen = cert is null ? null : Protocol.Fingerprint(cert); return cert is not null; },
         }) { Timeout = TimeSpan.FromSeconds(10) };
         var info = await http.GetFromJsonAsync<ServerInfo>(new Uri(config.BaseUri, "api/info"))
                    ?? throw new InvalidDataException("Keine Antwort vom Server.");
