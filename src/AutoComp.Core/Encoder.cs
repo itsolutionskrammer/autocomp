@@ -74,6 +74,8 @@ public class Job(string input) : Bindable
 public static partial class Encoder
 {
     public const string TmpMarker = ".autocomp.tmp.";
+    /// <summary>Tag-Wert für Originale, deren Ergebnis nicht kleiner war – Scan und Überwachung überspringen sie, von Hand eingereiht werden sie neu versucht.</summary>
+    public const string NotCompressed = "nonComprimated";
 
     // ---------- reine Hilfsfunktionen (getestet) ----------
 
@@ -173,8 +175,7 @@ public static partial class Encoder
         var tag = p.ParsedTag();
         if (tag is { } t && await TagOnce(job, s, t))
         {
-            KnownFiles.Remember(input, t);
-            job.Finish(JobState.Skipped, "Übersprungen: bereits komprimiert (Tag vorhanden)");
+            job.Finish(JobState.Skipped, "Übersprungen: bereits komprimiert oder nicht verkleinerbar (Tag vorhanden)");
             return;
         }
 
@@ -228,7 +229,8 @@ public static partial class Encoder
             Log.Info(Log.Encoder, $"Größe: {job.Detail}, Dauer {outDuration:0.0}s", input);
             if (s.DiscardIfLarger && outSize >= inSize)
             {
-                job.Finish(JobState.Skipped, "Verworfen: Ergebnis nicht kleiner als Original");
+                var marked = tag is { } tk && await MarkNotCompressed(job, s, tk.Key, inDuration, ct);
+                job.Finish(JobState.Skipped, "Verworfen: Ergebnis nicht kleiner als Original" + (marked ? $" · Tag {tag!.Value.Key}={NotCompressed}" : ""));
                 return;
             }
 
@@ -291,15 +293,50 @@ public static partial class Encoder
         return double.TryParse(output.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : 0;
     }
 
+    /// <summary>
+    /// Original bekommt den Tag <see cref="NotCompressed"/> (verlustfreies Umverpacken, Änderungsdatum bleibt), damit es nicht bei jedem Scan
+    /// erneut komprimiert wird. Schlägt etwas fehl, bleibt das Original unverändert.
+    /// </summary>
+    static async Task<bool> MarkNotCompressed(Job job, Settings s, string key, double inDuration, CancellationToken ct)
+    {
+        var input = job.Input;
+        var tmp = Path.Combine(Path.GetDirectoryName(input)!, Path.GetFileNameWithoutExtension(input) + TmpMarker + "mark" + Path.GetExtension(input));
+        try
+        {
+            job.Status = "Markiere Original …";
+            var mtime = File.GetLastWriteTimeUtc(input);
+            await RunProcess(s.FfmpegPath, TagArgs(input, tmp, key, NotCompressed), null, ct, input);
+            if (inDuration > 0 && Math.Abs(await Duration(s, tmp) - inDuration) > 2) throw new IOException("Dauer der umverpackten Datei passt nicht.");
+            File.Move(tmp, input, overwrite: true); // gleicher Ordner: atomarer Austausch
+            File.SetLastWriteTimeUtc(input, mtime);
+            KnownFiles.Remember(input, (key, NotCompressed));
+            Log.Info(Log.Encoder, $"Original markiert: {key}={NotCompressed} – wird beim Scan übersprungen", input);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Warn(Log.Encoder, "Original konnte nicht markiert werden (bleibt unverändert): " + ex.Message, input);
+            return false;
+        }
+        finally { TryDelete(tmp); }
+    }
+
     /// <summary>Teilt die Prüfung mit dem Scan; ist dessen Prüfung fehlgeschlagen (z.B. Datei war noch unfertig), selbst neu prüfen.</summary>
     static async Task<bool> TagOnce(Job job, Settings s, (string Key, string Value) tag)
     {
-        try { return await job.TagProbe(() => HasTag(s, job.Input, tag)); }
-        catch (Exception ex) when (ex is not OperationCanceledException) { return await HasTag(s, job.Input, tag); }
+        var retry = job.User is not null; // von Hand eingereiht: „nicht verkleinerbar“ erneut versuchen
+        try { return await job.TagProbe(() => HasTag(s, job.Input, tag, notCompressedToo: !retry)); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return await HasTag(s, job.Input, tag, notCompressedToo: !retry); }
     }
 
-    public static async Task<bool> HasTag(Settings s, string file, (string Key, string Value) tag) =>
-        await ReadTag(s, file, tag.Key) == tag.Value;
+    /// <summary>true = Datei überspringen: trägt den Tag des Profils (oder <see cref="NotCompressed"/>). Merkt sich das Ergebnis für den nächsten Scan.</summary>
+    public static async Task<bool> HasTag(Settings s, string file, (string Key, string Value) tag, bool notCompressedToo = true)
+    {
+        var value = await ReadTag(s, file, tag.Key);
+        if (value != tag.Value && !(notCompressedToo && value == NotCompressed)) return false;
+        KnownFiles.Remember(file, (tag.Key, value));
+        return true;
+    }
 
     static async Task<string?> ReadTag(Settings s, string file, string key)
     {

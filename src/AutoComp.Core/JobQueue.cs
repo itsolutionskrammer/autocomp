@@ -160,6 +160,7 @@ public class JobQueue
                 if (f.Contains(Encoder.TmpMarker, StringComparison.OrdinalIgnoreCase) || _settings.ProfileFor(f) is not { } profile) continue;
                 files++;
                 if (profile.ParsedTag() is { } tag && KnownFiles.IsTagged(f, tag)) { known++; continue; }
+                if (new FileInfo(f).Length < _settings.MinSizeMb * 1024 * 1024) continue; // würde nur übersprungen
                 if (AddFile(f, Scan) is { } job) added.Add(job);
             }
 
@@ -171,7 +172,6 @@ public class JobQueue
             try { if (!await job.TagProbe(() => Encoder.HasTag(_settings, job.Input, tag))) return; }
             catch (Exception) { return; } // gesperrt, unlesbar … → der Encoder meldet es
             job.TryClaim(); // hat der Encoder den Job schon, überspringt er ihn mit demselben Ergebnis
-            KnownFiles.Remember(job.Input, tag);
             Interlocked.Increment(ref probed);
             Remove(job); // bereits komprimiert: nicht in der Liste stehen lassen
         });

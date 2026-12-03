@@ -124,12 +124,14 @@ public static class Db
 public static class KnownFiles
 {
     // ponytail: Tabelle wächst mit jeder Datei und wird nie ausgedünnt; bei Hunderttausenden Dateien Einträge gelöschter Dateien entfernen.
+    /// <summary>Trägt den Tag – oder ist als „nicht verkleinerbar“ markiert (<see cref="Encoder.NotCompressed"/>).</summary>
     public static bool IsTagged(string path, (string Key, string Value) tag)
     {
         if (!Db.IsOpen) return false;
         var fi = new FileInfo(path);
-        return Db.Use(c => Db.Cmd(c, "SELECT 1 FROM known_files WHERE path = $p AND size = $s AND mtime = $m AND tag = $t",
-            ("$p", path), ("$s", fi.Length), ("$m", fi.LastWriteTimeUtc.Ticks), ("$t", $"{tag.Key}={tag.Value}")).ExecuteScalar() is not null);
+        return Db.Use(c => Db.Cmd(c, "SELECT 1 FROM known_files WHERE path = $p AND size = $s AND mtime = $m AND tag IN ($t, $n)",
+            ("$p", path), ("$s", fi.Length), ("$m", fi.LastWriteTimeUtc.Ticks), ("$t", $"{tag.Key}={tag.Value}"),
+            ("$n", $"{tag.Key}={Encoder.NotCompressed}")).ExecuteScalar() is not null);
     }
 
     public static void Remember(string path, (string Key, string Value) tag)

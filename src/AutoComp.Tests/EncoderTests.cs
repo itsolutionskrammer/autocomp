@@ -140,6 +140,9 @@ public class EncoderTests
             Assert.False(KnownFiles.IsTagged(video, ("comment", "anders")));
             File.WriteAllText(video, "geändert");
             Assert.False(KnownFiles.IsTagged(video, ("comment", "autocomp")));
+            KnownFiles.Remember(video, ("comment", Encoder.NotCompressed)); // nicht verkleinerbar: Scan überspringt sie ebenfalls
+            Assert.True(KnownFiles.IsTagged(video, ("comment", "autocomp")));
+            Assert.False(KnownFiles.IsTagged(video, ("title", "autocomp")));
         }
         finally
         {
