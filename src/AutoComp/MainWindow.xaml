@@ -1,4 +1,4 @@
-﻿<ui:FluentWindow x:Class="AutoComp.MainWindow"
+<ui:FluentWindow x:Class="AutoComp.MainWindow"
                  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
@@ -190,6 +190,12 @@
                                 <TextBlock Text="Argumente" Style="{StaticResource Label}" />
                                 <ui:TextBox Text="{Binding Args, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="False" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" />
                                 <TextBlock x:Name="ArgsHint" Style="{StaticResource Secondary}" TextWrapping="Wrap" TextTrimming="None" FontSize="12" Margin="0,4,0,0" />
+
+                                <TextBlock Text="Grafikkarte (Hardware-Kodierung)" Style="{StaticResource Label}" />
+                                <ComboBox x:Name="GpuBox" SelectedItem="{Binding Gpu}" />
+                                <TextBlock Style="{StaticResource Secondary}" TextWrapping="Wrap" TextTrimming="None" FontSize="12" Margin="0,4,0,0"
+                                           Text="Komprimiert mit der Grafikkarte des Servers statt mit dem Prozessor: meist um ein Vielfaches schneller, bei gleicher Qualitätsstufe etwas größere Dateien. AutoComp ersetzt dafür den Video-Encoder in den Argumenten; kann die Grafikkarte das Format nicht, komprimiert der Prozessor." />
+                                <TextBlock x:Name="GpuHint" Style="{StaticResource Secondary}" TextWrapping="Wrap" TextTrimming="None" FontSize="12" Margin="0,2,0,0" />
 
                                 <TextBlock Text="Ausgabe-Container" Style="{StaticResource Label}" />
                                 <ui:TextBox Text="{Binding OutputExtension, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="mkv" />

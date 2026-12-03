@@ -6,6 +6,7 @@ Ein Windows-PC (**Server**) komprimiert dauerhaft im Hintergrund, auch ohne ange
 ## Funktionen
 - **Ordner überwachen** + „Dateien hinzufügen“ (Dateiauswahl auf dem Server) / Drag & Drop von Netzwerkpfaden; eine Datei nach der anderen, Encoder läuft mit niedriger Priorität.
 - **Profile pro Container** (Dateiendungen): Werkzeug, Argumente, Ausgabe-Container, Tag (`key=value`), Umbenennungsmuster (`{name} {ext} {date} {profile}`).
+- **Hardware-Kodierung** pro Profil (H.264, H.265, AV1) mit der Grafikkarte des Servers – NVIDIA NVENC, Intel Quick Sync oder AMD AMF werden automatisch erkannt; kann die Grafikkarte das Format nicht, komprimiert der Prozessor.
 - **Schutz vor Datenverlust**: Encode in Temp-Datei, Dauer wird gegen das Original geprüft, Original nur in den Papierkorb (nie auf Netz-/Wechsellaufwerken).
 - **Kein Doppel-Komprimieren**: Dateien mit gesetztem Tag werden übersprungen.
 - **Mehrere Benutzer**: eigene AutoComp-Konten (Administrator/Benutzer), Protokoll zeigt, wer was ausgelöst hat; alle Apps sehen Warteschlange, Einstellungen und Protokoll live.

@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -37,6 +37,7 @@ public partial class MainWindow
         JobList.ItemsSource = con.Jobs;
         con.Jobs.CollectionChanged += (_, _) => EmptyHint.Visibility = con.Jobs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         EngineBox.ItemsSource = Enum.GetValues<Engine>();
+        GpuBox.ItemsSource = Enum.GetValues<GpuCodec>();
         ThemeBox.ItemsSource = Enum.GetValues<AppTheme>();
         ThemeBox.SelectedItem = con.Config.Theme;
         UserRoleBox.ItemsSource = new[] { Roles.User, Roles.Admin };
@@ -92,6 +93,7 @@ public partial class MainWindow
         if (!_con.IsAdmin && UsersPage.Visibility == Visibility.Visible) Nav.SelectedIndex = 0;
         foreach (var c in new UIElement[] { HandBrakeBox, FfmpegBox, PickHandBrakeButton, PickFfmpegButton, DownloadButton }) c.IsEnabled = _con.IsAdmin;
         ToolsHint.Visibility = _con.IsAdmin ? Visibility.Collapsed : Visibility.Visible;
+        _ = LoadGpuInfo();
         FooterText.Text = $"{info.Machine}\n{me.Name} · {me.Role}";
         ConnectionText.Text = $"Server „{info.Machine}“ ({_con.Config.BaseUri.Authority}) · angemeldet als {me.Name} ({me.Role})";
         VersionText.Text = $"Diese App: {_updates.CurrentVersion?.ToString() ?? "Entwicklung"} · Server: {info.Version}"
@@ -316,6 +318,13 @@ public partial class MainWindow
     }
 
     void OnPatternChanged(object sender, TextChangedEventArgs e) => UpdatePreview();
+
+    async Task LoadGpuInfo()
+    {
+        GpuHint.Text = "Grafikkarte des Servers wird geprüft …";
+        try { GpuHint.Text = "Auf dem Server: " + await _con.Hub.InvokeAsync<string>("GpuInfo"); }
+        catch (Exception) { GpuHint.Text = ""; } // älterer Server
+    }
 
     void UpdatePreview()
     {

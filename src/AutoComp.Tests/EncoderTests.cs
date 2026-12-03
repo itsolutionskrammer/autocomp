@@ -169,4 +169,22 @@ public class EncoderTests
         Assert.Null(new Profile { Tag = "" }.ParsedTag());
         Assert.Null(new Profile { Tag = "=x" }.ParsedTag());
     }
+
+    [Fact]
+    public void GpuArgs_ReplaceSoftwareEncoder()
+    {
+        GpuVendor nv = Gpu.Vendors[0], qsv = Gpu.Vendors[1], amd = Gpu.Vendors[2];
+        Assert.Equal("-c:v hevc_qsv -global_quality 26 -c:a copy",
+            Gpu.Args(Engine.Ffmpeg, "-c:v libx265 -crf 26 -preset slow -x265-params \"aq-mode=3\" -c:a copy", GpuCodec.H265, qsv));
+        Assert.Equal("-c:v h264_nvenc -rc vbr -cq 23 -b:v 0 -c:a aac -b:a 160k",
+            Gpu.Args(Engine.Ffmpeg, "-c:v libx264 -preset medium -c:a aac -b:a 160k", GpuCodec.H264, nv));
+        Assert.Equal("-c:v av1_amf -rc cqp -qp_i 30 -qp_p 30", Gpu.Args(Engine.Ffmpeg, "-vcodec libsvtav1 -crf 30", GpuCodec.AV1, amd));
+        Assert.Equal("--preset \"H.265 MKV 1080p30\" --all-audio -q 22 --encoder qsv_h265",
+            Gpu.Args(Engine.HandBrake, "--preset \"H.265 MKV 1080p30\" -e x265 --encoder-preset slow --all-audio -q 22", GpuCodec.H265, qsv));
+        Assert.Equal("--encoder vce_h264", Gpu.Args(Engine.HandBrake, "--encoder=x264 -x ref=4", GpuCodec.H264, amd));
+
+        var p = new Profile { Engine = Engine.Ffmpeg, Args = "-c:v libx265 -crf 28", Gpu = GpuCodec.H265 };
+        Assert.Contains("-i \"a.mkv\" -c:v libx265 -crf 28 ", Encoder.EncodeArgs(p, "a.mkv", "b.mkv")); // ohne Grafikkarte: Prozessor
+        Assert.Contains(" -c:v hevc_nvenc -rc vbr -cq 28 -b:v 0 ", Encoder.EncodeArgs(p, "a.mkv", "b.mkv", nv));
+    }
 }

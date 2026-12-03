@@ -46,6 +46,9 @@ public class Profile : Bindable
     public string PresetFile { get => _presetFile; set => Set(ref _presetFile, value); }
     public string PresetName { get => _presetName; set => Set(ref _presetName, value); }
     string _presetFile = "", _presetName = "";
+    GpuCodec _gpu;
+    /// <summary>Hardware-Kodierung mit der Grafikkarte des Servers; fehlt sie, komprimiert der Prozessor mit den Argumenten.</summary>
+    public GpuCodec Gpu { get => _gpu; set => Set(ref _gpu, value); }
 
     public bool Matches(string path)
     {
@@ -193,7 +196,7 @@ public class Settings
         ["OutputFolder"] = "Ausgabeordner", ["DeleteOriginal"] = "Original in Papierkorb", ["DiscardIfLarger"] = "Größeres Ergebnis verwerfen",
         ["MinSizeMb"] = "Mindestgröße (MB)", ["HandBrakePath"] = "HandBrakeCLI-Pfad", ["FfmpegPath"] = "ffmpeg-Pfad",
         ["Extensions"] = "Container", ["Engine"] = "Werkzeug", ["Args"] = "Argumente", ["OutputExtension"] = "Ausgabe-Container",
-        ["RenamePattern"] = "Umbenennung", ["PresetFile"] = "HandBrake-Preset-Datei", ["PresetName"] = "HandBrake-Preset",["Recursive"] = "Unterordner", ["Path"] = "Pfad",
+        ["RenamePattern"] = "Umbenennung", ["PresetFile"] = "HandBrake-Preset-Datei", ["PresetName"] = "HandBrake-Preset", ["Gpu"] = "Grafikkarte", ["Recursive"] = "Unterordner", ["Path"] = "Pfad",
     };
 
     /// <summary>Beschreibt alle Änderungen seit dem letzten Aufruf (erster Aufruf: nur Ausgangsstand merken).</summary>

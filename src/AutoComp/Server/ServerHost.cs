@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -181,6 +181,7 @@ public sealed class ServerState
             Log.Info(Log.Tools, "Werkzeuge fehlen – werden automatisch heruntergeladen");
             _ = DownloadTools().ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted); // Fehler ist schon protokolliert
         }
+        _ = Gpu.Detect(Settings.FfmpegPath); // protokolliert, was die Grafikkarte kann
         if (checkUpdates && _updates.IsInstalled) _ = UpdateLoop();
     }
 

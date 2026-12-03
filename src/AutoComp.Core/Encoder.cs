@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -89,17 +89,22 @@ public static partial class Encoder
         return name.Trim();
     }
 
-    public static string EncodeArgs(Profile p, string input, string output) => p.Engine switch
+    /// <param name="gpu">Hersteller für <see cref="Profile.Gpu"/>; null = Prozessor (Argumente unverändert).</param>
+    public static string EncodeArgs(Profile p, string input, string output, GpuVendor? gpu = null)
     {
+        var args = gpu is null || p.Gpu == GpuCodec.Aus ? p.Args.Trim() : Gpu.Args(p.Engine, p.Args, p.Gpu, gpu);
+        return p.Engine switch
+        {
         Engine.HandBrake => string.Join(" ", new[]
         {
             $"-i {Q(input)} -o {Q(output)}",
             UsesPresetFile(p) ? $"--preset-import-file {Q(p.PresetFile)} --preset {Q(p.PresetName)}" : "",
-            p.Args.Trim(), // nach dem Preset: zusätzliche Optionen überschreiben einzelne Preset-Werte
+            args, // nach dem Preset: zusätzliche Optionen überschreiben einzelne Preset-Werte
             HandBrakeFormat(p.OutputExtension),
         }.Where(s => s.Length > 0)),
-        _ => $"-hide_banner -nostdin -y -i {Q(input)} {p.Args} -progress pipe:1 -nostats {Q(output)}",
-    };
+            _ => $"-hide_banner -nostdin -y -i {Q(input)} {args} -progress pipe:1 -nostats {Q(output)}",
+        };
+    }
 
     /// <summary>Schlüssel, die MP4/MOV nativ speichert – Windows-Explorer & Co. zeigen sie an (comment = „Kommentare“).</summary>
     static readonly HashSet<string> Mp4StandardKeys = new(StringComparer.OrdinalIgnoreCase)
@@ -188,8 +193,15 @@ public static partial class Encoder
             job.InSize = inSize;
             job.EncodeStarted = DateTime.Now; // ab hier zählt der Job in der Statistik
             var inDuration = await Duration(s, input);
-            job.Status = "Komprimiere …";
-            var log = await RunProcess(exe, EncodeArgs(p, input, tmpEncode), line =>
+            GpuVendor? gpu = null;
+            if (p.Gpu != GpuCodec.Aus)
+            {
+                gpu = (await Gpu.Detect(s.FfmpegPath)).GetValueOrDefault(p.Gpu);
+                if (gpu is null) Log.Warn(Log.Encoder, $"Grafikkarte kann {Gpu.Label(p.Gpu)} nicht – komprimiere mit dem Prozessor", input);
+                else Log.Info(Log.Encoder, $"Grafikkarte: {gpu.Name} ({Gpu.Label(p.Gpu)})", input);
+            }
+            job.Status = gpu is null ? "Komprimiere …" : "Komprimiere mit Grafikkarte …";
+            var log = await RunProcess(exe, EncodeArgs(p, input, tmpEncode, gpu), line =>
             {
                 var pct = p.Engine == Engine.HandBrake ? ParseHandBrakeProgress(line) : ParseFfmpegProgress(line, inDuration);
                 if (pct is { } v) job.Progress = v;

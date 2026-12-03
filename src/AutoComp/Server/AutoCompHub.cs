@@ -41,6 +41,9 @@ public class AutoCompHub(ServerState s) : Hub
     /// <returns>Neue Revision.</returns>
     public int SaveSettings(string json) => s.SaveSettings(json, Me);
 
+    /// <summary>Was die Grafikkarte des Servers kodieren kann (erster Aufruf startet die Erkennung, dauert einige Sekunden).</summary>
+    public async Task<string> GpuInfo() => Gpu.Describe(await Gpu.Detect(s.Settings.FfmpegPath));
+
     public List<string> PresetNames(Guid profileId) => HandBrakePreset.ReadFor(Profile(profileId)).Select(p => p.Name).ToList();
 
     /// <summary>Preset-Datei vom Client-PC: Inhalt kommt mit, der Server legt seine eigene Kopie an.</summary>
