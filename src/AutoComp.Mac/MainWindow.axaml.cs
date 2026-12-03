@@ -52,6 +52,7 @@ public partial class MainWindow : Window
         con.ToolsProgress += s => DownloadStatus.Text = s;
         con.ServerUpdating += v =>
         {
+            _serverUpdating = true;
             UpdateText.Text = $"Der Server wird auf Version {v} aktualisiert und startet neu …";
             ApplyUpdateButton.IsVisible = false;
             UpdateBar.IsVisible = true;
@@ -85,7 +86,15 @@ public partial class MainWindow : Window
         foreach (var page in Pages) page.IsEnabled = connected;
         ConnectionBar.IsVisible = !connected;
         if (!connected) ConnectionBarText.Text = $"Keine Verbindung zum Server {_con.Config.Address} – verbinde …";
+        else if (_serverUpdating) // wieder verbunden = der Server läuft mit der neuen Version
+        {
+            _serverUpdating = false;
+            UpdateBar.IsVisible = false;
+            ApplyUpdateButton.IsVisible = true;
+        }
     }
+
+    bool _serverUpdating;
 
     void OnServerLoaded()
     {
