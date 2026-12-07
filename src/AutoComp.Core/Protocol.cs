@@ -17,6 +17,13 @@ public static class Protocol
         LogWritten = nameof(LogWritten), SettingsChanged = nameof(SettingsChanged), StatsChanged = nameof(StatsChanged),
         ToolsProgress = nameof(ToolsProgress), ServerUpdating = nameof(ServerUpdating);
 
+    /// <summary>Frage beim ersten LDAPS-Test (Windows- und Mac-App gleich).</summary>
+    public static string DirectoryCertificateQuestion(string seen, string known) =>
+        (known.Length == 0 ? "Der Domänencontroller meldet dieses Zertifikat:" : "ACHTUNG: Das Zertifikat des Domänencontrollers hat sich geändert. Neu:")
+        + $"\n\n{seen}\n\nVergleichen auf dem Domänencontroller (PowerShell):\n"
+        + "Get-ChildItem Cert:\\LocalMachine\\My | ForEach-Object { $_.GetCertHashString('SHA256') }\n"
+        + "(dort ohne Doppelpunkte)\n\nStimmt es überein? Dann vertraut AutoComp ab jetzt genau diesem Zertifikat.";
+
     /// <summary>SHA-256 des Zertifikats als „AB:CD:…“ – das, was Clients beim ersten Verbinden bestätigen und danach prüfen.</summary>
     public static string Fingerprint(X509Certificate cert) =>
         string.Join(":", Convert.ToHexString(SHA256.HashData(cert.GetRawCertData())).Chunk(2).Select(c => new string(c)));

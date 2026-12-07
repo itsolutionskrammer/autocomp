@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -25,7 +25,7 @@ public class ServerTests
     }
 
     [Fact]
-    public void Users_LoginTokensLockoutAndLastAdmin()
+    public async Task Users_LoginTokensLockoutAndLastAdmin()
     {
         var dir = TempDir();
         try
@@ -35,8 +35,8 @@ public class ServerTests
             Assert.Throws<InvalidOperationException>(() => Users.Create("admin", "anders123", Roles.User)); // Name ohne Groß/klein
             Assert.Throws<InvalidOperationException>(() => Users.Create("kurz", "1234567", Roles.User));
 
-            Assert.Null(Users.Login("admin", "falsch"));
-            var token = Users.Login(" admin ", "geheim123")!;
+            Assert.Null(await Users.Login("admin", "falsch"));
+            var token = (await Users.Login(" admin ", "geheim123"))!;
             Assert.Equal("Admin", Users.Validate(token)!.Name);
             Assert.Null(Users.Validate(token + "x"));
 
@@ -51,8 +51,8 @@ public class ServerTests
 
             // Sperre nach 5 Fehlversuchen – auch das richtige Passwort wird dann abgewiesen
             Users.Create("bob", "richtig123", Roles.User);
-            for (var i = 0; i < 5; i++) Assert.Null(Users.Login("bob", "falsch"));
-            Assert.Throws<InvalidOperationException>(() => Users.Login("bob", "richtig123"));
+            for (var i = 0; i < 5; i++) Assert.Null(await Users.Login("bob", "falsch"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Users.Login("bob", "richtig123"));
         }
         finally
         {
@@ -71,7 +71,7 @@ public class ServerTests
             // Stand von 1.0.9 nachbauen: Schema v2 mit einem Protokolleintrag
             Db.Open(path);
             Db.Use(c => Db.Cmd(c, """
-                DROP TABLE users; DROP TABLE sessions; ALTER TABLE log DROP COLUMN user; PRAGMA user_version = 2;
+                DROP TABLE users; DROP TABLE sessions; DROP TABLE directory; ALTER TABLE log DROP COLUMN user; PRAGMA user_version = 2;
                 INSERT INTO log (time, level, area, message) VALUES ('2026-11-30 10:00:00.000', 1, 'App', 'alt');
                 """).ExecuteNonQuery());
             Db.Close();

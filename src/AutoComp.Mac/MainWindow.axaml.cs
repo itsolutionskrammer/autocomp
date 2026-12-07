@@ -612,6 +612,7 @@ public partial class MainWindow : Window
 
     async Task RefreshUsers()
     {
+        if (await Call<DirectoryConfig>("GetDirectory") is { } ad) ShowDirectory(ad);
         var selected = (UserList.SelectedItem as UserInfo)?.Id;
         var users = await Call<List<UserInfo>>("GetUsers");
         UserList.ItemsSource = users;
@@ -626,10 +627,11 @@ public partial class MainWindow : Window
         UserNameBox.Text = u.Name;
         UserNameBox.IsEnabled = false; // kein Umbenennen – das Protokoll verweist per Name
         UserRoleBox.SelectedItem = u.Role;
-        UserPasswordLabel.Text = "Neues Passwort (leer = unverändert)";
+        UserRoleBox.IsEnabled = UserPasswordBox.IsEnabled = !u.IsDirectory;
+        UserPasswordLabel.Text = u.IsDirectory ? "Passwort (verwaltet im AD)" : "Neues Passwort (leer = unverändert)";
         UserPasswordBox.Text = "";
         UserDeleteButton.IsVisible = true;
-        UserStatus.Text = "";
+        UserStatus.Text = u.IsDirectory ? "Löschen meldet den AD-Benutzer ab; bei der nächsten Anmeldung wird er neu angelegt." : "";
     }
 
     void OnNewUser(object? sender, RoutedEventArgs e)
@@ -639,6 +641,7 @@ public partial class MainWindow : Window
         UserNameBox.Text = "";
         UserNameBox.IsEnabled = true;
         UserRoleBox.SelectedItem = Roles.User;
+        UserRoleBox.IsEnabled = UserPasswordBox.IsEnabled = true;
         UserPasswordLabel.Text = "Passwort (mind. 8 Zeichen)";
         UserPasswordBox.Text = "";
         UserDeleteButton.IsVisible = false;
@@ -663,5 +666,50 @@ public partial class MainWindow : Window
     {
         if (UserList.SelectedItem is not UserInfo u || !await Dialog.Ask(this, $"Benutzer „{u.Name}“ löschen?", "Benutzer")) return;
         if (await Call("DeleteUser", u.Id)) await RefreshUsers();
+    }
+
+    // ---------- Active Directory ----------
+
+    void ShowDirectory(DirectoryConfig c)
+    {
+        AdEnabled.IsChecked = c.Enabled;
+        AdServer.Text = c.Server;
+        AdPort.Text = c.Port.ToString();
+        AdDomain.Text = c.Domain;
+        AdAdminGroup.Text = c.AdminGroup;
+        AdUserGroup.Text = c.UserGroup;
+        AdBindUser.Text = c.BindUser;
+        AdBindPassword.Text = "";
+        AdFingerprint.Text = c.Fingerprint;
+    }
+
+    DirectoryConfig ReadDirectory() => new(AdEnabled.IsChecked == true, AdServer.Text ?? "", int.TryParse(AdPort.Text, out var p) ? p : 636,
+        AdDomain.Text ?? "", AdAdminGroup.Text ?? "", AdUserGroup.Text ?? "", AdBindUser.Text ?? "",
+        string.IsNullOrEmpty(AdBindPassword.Text) ? null : AdBindPassword.Text, AdFingerprint.Text ?? "");
+
+    /// <summary>Testet; ein noch unbekanntes Zertifikat lässt der Benutzer bestätigen (wie beim ersten Verbinden mit dem Server).</summary>
+    async Task<bool> TestDirectory()
+    {
+        AdStatus.Text = "Teste Verbindung …";
+        var r = await Call<DirectoryTest>("TestDirectory", ReadDirectory());
+        if (r is null) { AdStatus.Text = ""; return false; }
+        if (!r.Ok && !string.IsNullOrEmpty(r.Fingerprint) && r.Fingerprint != AdFingerprint.Text &&
+            await Dialog.Ask(this, Protocol.DirectoryCertificateQuestion(r.Fingerprint, AdFingerprint.Text ?? ""), "Zertifikat des Domänencontrollers"))
+        {
+            AdFingerprint.Text = r.Fingerprint;
+            return await TestDirectory();
+        }
+        AdStatus.Text = (r.Ok ? "✓ " : "✗ ") + r.Message;
+        return r.Ok;
+    }
+
+    async void OnTestAd(object? sender, RoutedEventArgs e) => await TestDirectory();
+
+    async void OnSaveAd(object? sender, RoutedEventArgs e)
+    {
+        if (AdEnabled.IsChecked == true && !await TestDirectory()) return;
+        if (await Call<DirectoryConfig>("SaveDirectory", ReadDirectory()) is not { } saved) return;
+        ShowDirectory(saved);
+        AdStatus.Text = saved.Enabled ? "✓ Gespeichert – Domänenbenutzer können sich jetzt anmelden." : "✓ Gespeichert – Active Directory ist aus.";
     }
 }

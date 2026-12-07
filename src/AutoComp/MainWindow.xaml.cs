@@ -652,6 +652,7 @@ public partial class MainWindow
 
     async Task RefreshUsers()
     {
+        if (await Call<DirectoryConfig>(nameof(AutoCompHub.GetDirectory)) is { } ad) ShowDirectory(ad);
         var selected = (UserGrid.SelectedItem as UserInfo)?.Id;
         var users = await Call<List<UserInfo>>(nameof(AutoCompHub.GetUsers));
         UserGrid.ItemsSource = users;
@@ -666,10 +667,11 @@ public partial class MainWindow
         UserNameBox.Text = u.Name;
         UserNameBox.IsEnabled = false; // kein Umbenennen – das Protokoll verweist per Name
         UserRoleBox.SelectedItem = u.Role;
-        UserPasswordLabel.Text = "Neues Passwort (leer = unverändert)";
+        UserRoleBox.IsEnabled = UserPasswordBox.IsEnabled = !u.IsDirectory;
+        UserPasswordLabel.Text = u.IsDirectory ? "Passwort (verwaltet im AD)" : "Neues Passwort (leer = unverändert)";
         UserPasswordBox.Password = "";
         UserDeleteButton.Visibility = Visibility.Visible;
-        UserStatus.Text = "";
+        UserStatus.Text = u.IsDirectory ? "Löschen meldet den AD-Benutzer ab; bei der nächsten Anmeldung wird er neu angelegt." : "";
     }
 
     void OnNewUser(object sender, RoutedEventArgs e)
@@ -679,6 +681,7 @@ public partial class MainWindow
         UserNameBox.Text = "";
         UserNameBox.IsEnabled = true;
         UserRoleBox.SelectedItem = Roles.User;
+        UserRoleBox.IsEnabled = UserPasswordBox.IsEnabled = true;
         UserPasswordLabel.Text = "Passwort (mind. 8 Zeichen)";
         UserPasswordBox.Password = "";
         UserDeleteButton.Visibility = Visibility.Collapsed;
@@ -704,5 +707,51 @@ public partial class MainWindow
         if (UserGrid.SelectedItem is not UserInfo u ||
             MessageBox.Show($"Benutzer „{u.Name}“ löschen?", "Benutzer", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         if (await Call(nameof(AutoCompHub.DeleteUser), u.Id)) await RefreshUsers();
+    }
+
+    // ---------- Active Directory ----------
+
+    void ShowDirectory(DirectoryConfig c)
+    {
+        AdEnabled.IsChecked = c.Enabled;
+        AdServer.Text = c.Server;
+        AdPort.Text = c.Port.ToString();
+        AdDomain.Text = c.Domain;
+        AdAdminGroup.Text = c.AdminGroup;
+        AdUserGroup.Text = c.UserGroup;
+        AdBindUser.Text = c.BindUser;
+        AdBindPassword.Password = "";
+        AdFingerprint.Text = c.Fingerprint;
+    }
+
+    DirectoryConfig ReadDirectory() => new(AdEnabled.IsChecked == true, AdServer.Text, int.TryParse(AdPort.Text, out var p) ? p : 636,
+        AdDomain.Text, AdAdminGroup.Text, AdUserGroup.Text, AdBindUser.Text,
+        AdBindPassword.Password.Length == 0 ? null : AdBindPassword.Password, AdFingerprint.Text);
+
+    /// <summary>Testet; ein noch unbekanntes Zertifikat lässt der Benutzer bestätigen (wie beim ersten Verbinden mit dem Server).</summary>
+    async Task<bool> TestDirectory()
+    {
+        AdStatus.Text = "Teste Verbindung …";
+        var r = await Call<DirectoryTest>(nameof(AutoCompHub.TestDirectory), ReadDirectory());
+        if (r is null) { AdStatus.Text = ""; return false; }
+        if (!r.Ok && !string.IsNullOrEmpty(r.Fingerprint) && r.Fingerprint != AdFingerprint.Text &&
+            MessageBox.Show(Protocol.DirectoryCertificateQuestion(r.Fingerprint, AdFingerprint.Text), "Zertifikat des Domänencontrollers",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+        {
+            AdFingerprint.Text = r.Fingerprint;
+            return await TestDirectory();
+        }
+        AdStatus.Text = (r.Ok ? "✓ " : "✗ ") + r.Message;
+        return r.Ok;
+    }
+
+    async void OnTestAd(object sender, RoutedEventArgs e) => await TestDirectory();
+
+    async void OnSaveAd(object sender, RoutedEventArgs e)
+    {
+        if (AdEnabled.IsChecked == true && !await TestDirectory()) return;
+        if (await Call<DirectoryConfig>(nameof(AutoCompHub.SaveDirectory), ReadDirectory()) is not { } saved) return;
+        ShowDirectory(saved);
+        AdStatus.Text = saved.Enabled ? "✓ Gespeichert – Domänenbenutzer können sich jetzt anmelden." : "✓ Gespeichert – Active Directory ist aus.";
     }
 }

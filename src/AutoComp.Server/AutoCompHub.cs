@@ -140,6 +140,27 @@ public class AutoCompHub(ServerState s) : Hub
         Users.Delete(id);
     }
 
+    // ---------- Active Directory (Administrator) ----------
+
+    public DirectoryConfig GetDirectory()
+    {
+        RequireAdmin();
+        return ActiveDirectory.ForClient();
+    }
+
+    /// <summary>Passwort leer = gespeichertes verwenden. Unbestätigtes Zertifikat → Fingerprint im Ergebnis, der Client fragt nach.</summary>
+    public Task<DirectoryTest> TestDirectory(DirectoryConfig config)
+    {
+        RequireAdmin();
+        return ActiveDirectory.Test(config);
+    }
+
+    public Task<DirectoryConfig> SaveDirectory(DirectoryConfig config)
+    {
+        RequireAdmin();
+        return ActiveDirectory.Save(config);
+    }
+
     // ---------- Server-Update (Administrator) ----------
 
     /// <returns>Verfügbare Version oder null.</returns>

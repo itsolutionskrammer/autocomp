@@ -46,6 +46,11 @@ public static class Db
                             role TEXT NOT NULL, created TEXT NOT NULL);
         CREATE TABLE sessions (token_hash BLOB PRIMARY KEY, user_id INTEGER NOT NULL, expires TEXT NOT NULL);
         """,
+        // v4 (2.7.0): Anmeldung über Active Directory
+        """
+        ALTER TABLE users ADD COLUMN source TEXT NOT NULL DEFAULT 'local';
+        CREATE TABLE directory (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL);
+        """,
     ];
 
     static SqliteConnection? _con;

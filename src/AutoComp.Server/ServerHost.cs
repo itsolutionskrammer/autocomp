@@ -77,11 +77,11 @@ public static class ServerHost
         state.Hub = app.Services.GetRequiredService<IHubContext<AutoCompHub>>();
 
         app.MapGet("/api/info", () => state.Info);
-        app.MapPost("/api/login", (LoginRequest r) =>
+        app.MapPost("/api/login", async (LoginRequest r) =>
         {
             try
             {
-                return Users.Login(r.Name, r.Password) is { } token
+                return await Users.Login(r.Name, r.Password) is { } token
                     ? Results.Ok(new LoginResponse(token, null))
                     : Results.Json(new LoginResponse(null, "Name oder Passwort falsch."), statusCode: 401);
             }
@@ -183,6 +183,7 @@ public sealed class ServerState
         };
         Queue.PausedChanged += () => Send(Protocol.PausedChanged, Queue.Paused);
         Log.Written += e => Send(Protocol.LogWritten, e);
+        Users.SessionsEnded += AuthFilter.Disconnect;
         Stats.Changed += () => Send(Protocol.StatsChanged);
         _ = FlushJobs();
     }
@@ -216,6 +217,7 @@ public sealed class ServerState
         _ = Gpu.Detect(Settings.FfmpegPath); // protokolliert, was die Grafikkarte kann
         if (checkUpdates && CanUpdate) _ = UpdateLoop();
         if (OperatingSystem.IsLinux()) _ = PeriodicScan();
+        _ = DirectoryLoop();
         Monitor.Start();
     }
 
@@ -226,6 +228,14 @@ public sealed class ServerState
         while (await timer.WaitForNextTickAsync())
             try { await Queue.ScanFolders(periodic: true); }
             catch (Exception ex) { Log.Warn(Log.Watcher, "Regelmäßiger Scan fehlgeschlagen: " + ex.Message); }
+    }
+
+    /// <summary>Angemeldete AD-Benutzer regelmäßig gegen die Gruppen prüfen.</summary>
+    static async Task DirectoryLoop()
+    {
+        using var timer = new PeriodicTimer(ActiveDirectory.RefreshInterval);
+        while (await timer.WaitForNextTickAsync())
+            await ActiveDirectory.Refresh(); // protokolliert Fehler selbst
     }
 
     // ---------- Einstellungen ----------
@@ -369,6 +379,27 @@ public sealed class ServerState
 /// <summary>Prüft bei jedem Hub-Aufruf das Token (gelöschte Benutzer/geänderte Passwörter wirken sofort) und merkt sich den Aufrufer fürs Protokoll.</summary>
 sealed class AuthFilter : IHubFilter
 {
+    /// <summary>Offene Verbindungen je Benutzer – werden getrennt, wenn dessen Anmeldungen enden (gelöscht, AD-Gruppe weg …).</summary>
+    static readonly ConcurrentDictionary<string, (long UserId, HubCallerContext Context)> Connections = new();
+
+    public static void Disconnect(long userId)
+    {
+        foreach (var (_, c) in Connections.Values.Where(c => c.UserId == userId)) c.Abort();
+    }
+
+    public async Task OnConnectedAsync(HubLifetimeContext ctx, Func<HubLifetimeContext, Task> next)
+    {
+        var token = ctx.Context.GetHttpContext()?.Items["token"] as string ?? "";
+        if (Users.Validate(token) is { } user) Connections[ctx.Context.ConnectionId] = (user.Id, ctx.Context);
+        await next(ctx);
+    }
+
+    public Task OnDisconnectedAsync(HubLifetimeContext ctx, Exception? exception, Func<HubLifetimeContext, Exception?, Task> next)
+    {
+        Connections.TryRemove(ctx.Context.ConnectionId, out _);
+        return next(ctx, exception);
+    }
+
     public async ValueTask<object?> InvokeMethodAsync(HubInvocationContext ctx, Func<HubInvocationContext, ValueTask<object?>> next)
     {
         var token = ctx.Context.GetHttpContext()?.Items["token"] as string ?? "";

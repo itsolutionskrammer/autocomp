@@ -10,6 +10,7 @@ Ein Debian- oder Windows-PC (**Server**) komprimiert dauerhaft im Hintergrund, a
 - **Schutz vor Datenverlust**: Encode in Temp-Datei, Dauer wird gegen das Original geprüft, Original nur in den Papierkorb (nie auf Netz-/Wechsellaufwerken).
 - **Kein Doppel-Komprimieren**: Dateien mit gesetztem Tag werden übersprungen.
 - **Auslastung** (Linux-Server): Prozessor, Arbeitsspeicher, Netzwerk und CPU-Temperatur der letzten Stunde als Kurven, freier Platz der Ordner.
+- **Active Directory (optional)**: Anmeldung mit Domänenkonten über LDAPS. Rechte per Gruppe (eine für Administratoren, eine für Benutzer, verschachtelte Gruppen zählen mit). Einrichten als Administrator unter „Benutzer“ → „Active Directory“: Domänencontroller, Domäne, Gruppen und ein Dienstkonto mit Leserechten; beim ersten Test das Zertifikat des DC bestätigen. Der Server prüft angemeldete AD-Benutzer alle 15 Minuten – wer aus den Gruppen fliegt oder deaktiviert wird, ist abgemeldet. Lokale Benutzer funktionieren weiter; mindestens ein lokaler Administrator bleibt immer (falls das AD ausfällt).
 - **Mehrere Benutzer**: eigene AutoComp-Konten (Administrator/Benutzer), Protokoll zeigt, wer was ausgelöst hat; alle Apps sehen Warteschlange, Einstellungen und Protokoll live.
 - **Sicher im LAN**: HTTPS mit eigenem Zertifikat, die App prüft dessen Fingerabdruck; Firewall-Freigabe nur für private/Domänen-Netzwerke.
 - Installer + automatische Updates über [Velopack](https://velopack.io) und GitHub Releases (Server aktualisiert sich selbst, wenn nichts läuft).

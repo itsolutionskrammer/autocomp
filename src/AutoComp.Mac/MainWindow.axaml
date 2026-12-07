@@ -380,14 +380,16 @@
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <Grid ColumnDefinitions="*,130,100">
-                                    <TextBlock Text="{Binding Name}" /><TextBlock Grid.Column="1" Text="{Binding Role}" />
+                                    <TextBlock Text="{Binding Name}" /><TextBlock Grid.Column="1" Text="{Binding RoleText}" />
                                     <TextBlock Grid.Column="2" Text="{Binding Created, StringFormat='dd.MM.yyyy'}" />
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
                 </DockPanel>
-                <Border Grid.Column="1" Classes="Card" VerticalAlignment="Top">
+                <ScrollViewer Grid.Column="1">
+                <StackPanel>
+                <Border Classes="Card" VerticalAlignment="Top">
                     <StackPanel>
                         <TextBlock x:Name="UserFormTitle" Text="Neuer Benutzer" Classes="Heading" />
                         <TextBlock Text="Name" Classes="Label" />
@@ -406,6 +408,40 @@
                         <TextBlock x:Name="UserStatus" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
+                <Border Classes="Card" Margin="0,12,0,0">
+                    <StackPanel>
+                        <TextBlock Text="Active Directory" Classes="Heading" />
+                        <TextBlock Classes="Secondary" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"
+                                   Text="Optional: Anmeldung mit Domänenkonten (LDAPS). Die Rolle kommt aus den Gruppen, auch verschachtelt. Lokale Benutzer funktionieren weiter." />
+                        <CheckBox x:Name="AdEnabled" Content="Anmeldung über Active Directory" Margin="0,8,0,0" />
+                        <TextBlock Text="Domänencontroller und Port" Classes="Label" />
+                        <Grid ColumnDefinitions="*,70">
+                            <TextBox x:Name="AdServer" PlaceholderText="dc1.firma.local" />
+                            <TextBox x:Name="AdPort" Grid.Column="1" Margin="8,0,0,0" Text="636" />
+                        </Grid>
+                        <TextBlock Text="Domäne" Classes="Label" />
+                        <TextBox x:Name="AdDomain" PlaceholderText="firma.local" />
+                        <TextBlock Text="Gruppe für Administratoren" Classes="Label" />
+                        <TextBox x:Name="AdAdminGroup" PlaceholderText="z.B. AutoComp-Admins" />
+                        <TextBlock Text="Gruppe für Benutzer" Classes="Label" />
+                        <TextBox x:Name="AdUserGroup" PlaceholderText="z.B. AutoComp-Benutzer" />
+                        <TextBlock Classes="Secondary" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"
+                                   Text="Wer in keiner der Gruppen ist, kommt nicht rein. Eine Gruppe darf leer bleiben." />
+                        <TextBlock Text="Dienstkonto (Leserechte genügen)" Classes="Label" />
+                        <TextBox x:Name="AdBindUser" PlaceholderText="svc-autocomp" />
+                        <TextBlock Text="Passwort des Dienstkontos" Classes="Label" />
+                        <TextBox x:Name="AdBindPassword" PasswordChar="●" PlaceholderText="leer = unverändert" />
+                        <TextBlock Text="Zertifikat des Domänencontrollers (SHA-256)" Classes="Label" />
+                        <SelectableTextBlock x:Name="AdFingerprint" TextWrapping="Wrap" FontFamily="Menlo, Consolas, monospace" FontSize="11" />
+                        <WrapPanel Margin="0,16,0,0">
+                            <Button Content="Verbindung testen" Click="OnTestAd" Margin="0,0,8,8" />
+                            <Button Content="Speichern" Classes="accent" Click="OnSaveAd" Margin="0,0,0,8" />
+                        </WrapPanel>
+                        <TextBlock x:Name="AdStatus" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+                </StackPanel>
+                </ScrollViewer>
             </Grid>
 
             <!-- Einstellungen -->

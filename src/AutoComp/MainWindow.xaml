@@ -490,11 +490,13 @@
                               SelectionMode="Single" CanUserAddRows="False" SelectionChanged="OnUserSelected">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*" />
-                            <DataGridTextColumn Header="Rolle" Binding="{Binding Role}" Width="130" />
+                            <DataGridTextColumn Header="Rolle" Binding="{Binding RoleText, Mode=OneWay}" Width="150" />
                             <DataGridTextColumn Header="Angelegt" Binding="{Binding Created, StringFormat='dd.MM.yyyy'}" Width="100" />
                         </DataGrid.Columns>
                     </DataGrid>
-                    <Border Grid.Column="1" Style="{StaticResource Card}" Margin="16,0,0,0" VerticalAlignment="Top">
+                    <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                    <Border Style="{StaticResource Card}" Margin="16,0,0,0" VerticalAlignment="Top">
                         <StackPanel>
                             <TextBlock x:Name="UserFormTitle" Text="Neuer Benutzer" FontSize="16" FontWeight="SemiBold" />
                             <TextBlock Text="Name" Style="{StaticResource Label}" />
@@ -513,6 +515,41 @@
                             <TextBlock x:Name="UserStatus" TextWrapping="Wrap" />
                         </StackPanel>
                     </Border>
+                    <Border Style="{StaticResource Card}" Margin="16,12,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Active Directory" FontSize="16" FontWeight="SemiBold" />
+                            <TextBlock Style="{StaticResource Secondary}" TextWrapping="Wrap" TextTrimming="None" FontSize="12" Margin="0,4,0,0"
+                                       Text="Optional: Anmeldung mit Domänenkonten (LDAPS). Die Rolle kommt aus den Gruppen, auch verschachtelt. Lokale Benutzer funktionieren weiter." />
+                            <CheckBox x:Name="AdEnabled" Content="Anmeldung über Active Directory" Margin="0,8,0,0" />
+                            <TextBlock Text="Domänencontroller und Port" Style="{StaticResource Label}" />
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="70" /></Grid.ColumnDefinitions>
+                                <ui:TextBox x:Name="AdServer" PlaceholderText="dc1.firma.local" />
+                                <ui:TextBox x:Name="AdPort" Grid.Column="1" Margin="8,0,0,0" Text="636" />
+                            </Grid>
+                            <TextBlock Text="Domäne" Style="{StaticResource Label}" />
+                            <ui:TextBox x:Name="AdDomain" PlaceholderText="firma.local" />
+                            <TextBlock Text="Gruppe für Administratoren" Style="{StaticResource Label}" />
+                            <ui:TextBox x:Name="AdAdminGroup" PlaceholderText="z.B. AutoComp-Admins" />
+                            <TextBlock Text="Gruppe für Benutzer" Style="{StaticResource Label}" />
+                            <ui:TextBox x:Name="AdUserGroup" PlaceholderText="z.B. AutoComp-Benutzer" />
+                            <TextBlock Style="{StaticResource Secondary}" TextWrapping="Wrap" TextTrimming="None" FontSize="12" Margin="0,4,0,0"
+                                       Text="Wer in keiner der Gruppen ist, kommt nicht rein. Eine Gruppe darf leer bleiben." />
+                            <TextBlock Text="Dienstkonto (Leserechte genügen)" Style="{StaticResource Label}" />
+                            <ui:TextBox x:Name="AdBindUser" PlaceholderText="svc-autocomp" />
+                            <TextBlock Text="Passwort des Dienstkontos" Style="{StaticResource Label}" />
+                            <ui:PasswordBox x:Name="AdBindPassword" PlaceholderText="leer = unverändert" />
+                            <TextBlock Text="Zertifikat des Domänencontrollers (SHA-256)" Style="{StaticResource Label}" />
+                            <TextBox x:Name="AdFingerprint" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="11" />
+                            <WrapPanel Margin="0,16,0,0">
+                                <ui:Button Content="Verbindung testen" Icon="{ui:SymbolIcon PlugConnected24}" Click="OnTestAd" Margin="0,0,8,8" />
+                                <ui:Button Content="Speichern" Appearance="Primary" Icon="{ui:SymbolIcon Save24}" Click="OnSaveAd" Margin="0,0,0,8" />
+                            </WrapPanel>
+                            <TextBlock x:Name="AdStatus" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                    </StackPanel>
+                    </ScrollViewer>
                 </Grid>
 
                 <!-- ===== Einstellungen ===== -->
