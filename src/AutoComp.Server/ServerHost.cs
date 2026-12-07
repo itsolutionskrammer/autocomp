@@ -138,6 +138,7 @@ public sealed class ServerState
     public ServerInfo Info { get; } = new(Environment.MachineName, ServerHost.Version, Protocol.Version);
     public string Fingerprint { get; }
     public IHubContext<AutoCompHub>? Hub { get; set; }
+    internal SystemMonitor Monitor { get; } = new();
 
     readonly ConcurrentDictionary<Guid, Job> _dirty = new();
     // Erst bei Bedarf: braucht VelopackApp.Run() – im Testprozess gibt es das nicht.
@@ -196,6 +197,7 @@ public sealed class ServerState
         _ = Gpu.Detect(Settings.FfmpegPath); // protokolliert, was die Grafikkarte kann
         if (checkUpdates && CanUpdate) _ = UpdateLoop();
         if (OperatingSystem.IsLinux()) _ = PeriodicScan();
+        Monitor.Start();
     }
 
     /// <summary>Linux sieht neue Dateien auf SMB-Freigaben nicht (inotify meldet nur Änderungen dieses Rechners) – darum regelmäßig scannen.</summary>

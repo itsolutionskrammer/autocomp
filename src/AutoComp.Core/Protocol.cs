@@ -40,3 +40,42 @@ public record StatsDto(StatTotals Totals, List<StatRow> ByProfile, List<StatRow>
 
 /// <param name="Size">-1 bei Ordnern und Laufwerken.</param>
 public record DirEntry(string Name, string Path, bool IsDir, long Size);
+
+/// <summary>Ein Messpunkt der Server-Auslastung.</summary>
+/// <param name="Cpu">Prozent aller Kerne.</param>
+/// <param name="Memory">Belegter Arbeitsspeicher in Prozent.</param>
+/// <param name="NetIn">Byte/s über alle Netzwerkkarten.</param>
+/// <param name="Temp">°C, null wenn der Rechner keine Temperatur meldet.</param>
+public record MetricSample(DateTime Time, double Cpu, double Memory, double NetIn, double NetOut, double? Temp);
+
+public record DiskInfo(string Path, long Total, long Free)
+{
+    [System.Text.Json.Serialization.JsonIgnore] public double UsedPercent => Total > 0 ? 100.0 * (Total - Free) / Total : 0;
+    [System.Text.Json.Serialization.JsonIgnore] public string Text => $"{Chart.Gb(Free)} frei von {Chart.Gb(Total)}";
+}
+
+/// <param name="Samples">Älteste zuerst, höchstens <see cref="Keep"/>.</param>
+/// <param name="Note">Statt Werten: warum es keine gibt (z.B. Windows-Server).</param>
+public record MetricsDto(List<MetricSample> Samples, long MemoryTotal, int Cores, List<DiskInfo> Disks, string? Note)
+{
+    public const int IntervalSeconds = 5, Keep = 720; // eine Stunde
+}
+
+/// <summary>Kurve für die Auslastungs-Seite: neuester Wert am rechten Rand, eine Stunde über die ganze Breite.</summary>
+public static class Chart
+{
+    /// <returns>Punkte in Pixeln (0,0 = oben links); Werte über <paramref name="max"/> werden oben abgeschnitten.</returns>
+    public static List<(double X, double Y)> Points(IReadOnlyList<double> values, double max, double width, double height)
+    {
+        var step = width / (MetricsDto.Keep - 1);
+        return values.Select((v, i) => (width - (values.Count - 1 - i) * step, height - Math.Clamp(v / max, 0, 1) * height)).ToList();
+    }
+
+    /// <summary>Obergrenze für das Netzwerk-Diagramm: aufgerundet, mindestens 1 MB/s.</summary>
+    public static double NetMax(IEnumerable<double> values) => Math.Max(1 << 20, values.DefaultIfEmpty(0).Max() * 1.2);
+
+    public static string Gb(double bytes) => bytes >= 1L << 40 ? $"{bytes / (1L << 40):0.0} TB" : $"{bytes / (1 << 30):0.0} GB";
+
+    public static string Rate(double bytesPerSecond) =>
+        bytesPerSecond >= 1 << 20 ? $"{bytesPerSecond / (1 << 20):0.0} MB/s" : $"{bytesPerSecond / 1024:0} KB/s";
+}

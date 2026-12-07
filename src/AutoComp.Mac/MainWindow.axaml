@@ -12,6 +12,7 @@
                 <ListBoxItem Content="▶  Profile" />
                 <ListBoxItem Content="📁  Ordner &amp; Ausgabe" />
                 <ListBoxItem Content="📊  Statistik" />
+                <ListBoxItem Content="📈  Auslastung" />
                 <ListBoxItem Content="🕘  Protokoll" />
                 <ListBoxItem x:Name="UsersNav" Content="👥  Benutzer" IsVisible="False" />
                 <ListBoxItem Content="⚙  Einstellungen" />
@@ -261,6 +262,67 @@
                     </TabItem>
                 </TabControl>
             </DockPanel>
+
+            <!-- Auslastung -->
+            <ScrollViewer x:Name="LoadPage" Grid.Row="1" IsVisible="False">
+                <StackPanel>
+                    <StackPanel.Styles>
+                        <Style Selector="TextBlock.Now"><Setter Property="FontSize" Value="20" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+                        <Style Selector="Grid.ChartArea"><Setter Property="Height" Value="110" /><Setter Property="Margin" Value="0,8,0,0" /><Setter Property="ClipToBounds" Value="True" /><Setter Property="Background" Value="Transparent" /></Style>
+                        <Style Selector="Polyline"><Setter Property="Stroke" Value="#3B82F6" /><Setter Property="StrokeThickness" Value="1.5" /><Setter Property="StrokeJoin" Value="Round" /></Style>
+                        <Style Selector="Border.Base"><Setter Property="BorderThickness" Value="0,0,0,1" /><Setter Property="BorderBrush" Value="{DynamicResource CardStrokeBrush}" /></Style>
+                    </StackPanel.Styles>
+                    <TextBlock x:Name="MetricsInfo" Classes="Secondary" Margin="0,0,0,12" />
+                    <StackPanel x:Name="MetricsCharts">
+                        <UniformGrid Columns="2">
+                            <Border Classes="Card" Margin="0,0,8,8">
+                                <StackPanel>
+                                    <DockPanel><TextBlock x:Name="CpuNow" DockPanel.Dock="Right" Classes="Now" /><TextBlock Text="Prozessor" FontWeight="SemiBold" /></DockPanel>
+                                    <TextBlock Text="0 – 100 %" Classes="Secondary" />
+                                    <Grid Classes="ChartArea" SizeChanged="OnChartSize"><Border Classes="Base" /><Polyline x:Name="CpuLine" /></Grid>
+                                </StackPanel>
+                            </Border>
+                            <Border Classes="Card" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <DockPanel><TextBlock x:Name="MemNow" DockPanel.Dock="Right" Classes="Now" /><TextBlock Text="Arbeitsspeicher" FontWeight="SemiBold" /></DockPanel>
+                                    <TextBlock x:Name="MemSub" Classes="Secondary" />
+                                    <Grid Classes="ChartArea" SizeChanged="OnChartSize"><Border Classes="Base" /><Polyline x:Name="MemLine" /></Grid>
+                                </StackPanel>
+                            </Border>
+                            <Border Classes="Card" Margin="0,0,8,8">
+                                <StackPanel>
+                                    <DockPanel><TextBlock x:Name="NetNow" DockPanel.Dock="Right" Classes="Now" FontSize="15" /><TextBlock Text="Netzwerk" FontWeight="SemiBold" /></DockPanel>
+                                    <TextBlock x:Name="NetSub" Classes="Secondary" />
+                                    <Grid Classes="ChartArea" SizeChanged="OnChartSize"><Border Classes="Base" /><Polyline x:Name="NetOutLine" Stroke="#E8A33D" /><Polyline x:Name="NetInLine" /></Grid>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="TempCard" Classes="Card" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <DockPanel><TextBlock x:Name="TempNow" DockPanel.Dock="Right" Classes="Now" /><TextBlock Text="Temperatur (CPU)" FontWeight="SemiBold" /></DockPanel>
+                                    <TextBlock Text="0 – 100 °C" Classes="Secondary" />
+                                    <Grid Classes="ChartArea" SizeChanged="OnChartSize"><Border Classes="Base" /><Polyline x:Name="TempLine" /></Grid>
+                                </StackPanel>
+                            </Border>
+                        </UniformGrid>
+                        <Border Classes="Card">
+                            <StackPanel>
+                                <TextBlock Text="Speicherplatz (überwachte Ordner und Ausgabe)" FontWeight="SemiBold" />
+                                <TextBlock x:Name="DiskEmpty" Text="Keine Ordner eingerichtet oder nicht erreichbar." Classes="Secondary" Margin="0,8,0,0" />
+                                <ItemsControl x:Name="DiskList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="0,10,0,0">
+                                                <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Text}" Classes="Secondary" /><TextBlock Text="{Binding Path}" TextTrimming="CharacterEllipsis" /></DockPanel>
+                                                <ProgressBar Value="{Binding UsedPercent, Mode=OneWay}" Maximum="100" Margin="0,4,0,0" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
 
             <!-- Protokoll -->
             <DockPanel x:Name="LogPage" Grid.Row="1" IsVisible="False">

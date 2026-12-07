@@ -83,6 +83,15 @@ public class AutoCompHub(ServerState s) : Hub
     public StatsDto GetStats(DateTime since) =>
         new(Stats.Totals(since), Stats.ByProfile(since), Stats.ByMonth(since), Stats.Recent(since));
 
+    /// <summary>Verlauf der letzten Stunde + freier Platz der überwachten Ordner und des Ausgabeordners.</summary>
+    public MetricsDto GetMetrics()
+    {
+        List<string> paths;
+        lock (s.Settings.Sync)
+            paths = [.. s.Settings.Folders.Select(f => f.Path), .. new[] { s.Settings.OutputFolder }.Where(p => p.Length > 0)];
+        return s.Monitor.Snapshot(paths);
+    }
+
     // ---------- Dateiauswahl auf dem Server ----------
 
     /// <summary>Leer = Laufwerke (Linux: /). Netzlaufwerke der Windows-Sitzung gibt es im Server nicht – dafür UNC-Pfade (\\server\freigabe).</summary>

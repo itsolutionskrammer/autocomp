@@ -46,6 +46,7 @@
                 <ListBoxItem><StackPanel Orientation="Horizontal"><ui:SymbolIcon Symbol="VideoClip24" Margin="0,0,12,0" /><TextBlock Text="Profile" /></StackPanel></ListBoxItem>
                 <ListBoxItem><StackPanel Orientation="Horizontal"><ui:SymbolIcon Symbol="Folder24" Margin="0,0,12,0" /><TextBlock Text="Ordner &amp; Ausgabe" /></StackPanel></ListBoxItem>
                 <ListBoxItem><StackPanel Orientation="Horizontal"><ui:SymbolIcon Symbol="DataBarVertical24" Margin="0,0,12,0" /><TextBlock Text="Statistik" /></StackPanel></ListBoxItem>
+                <ListBoxItem><StackPanel Orientation="Horizontal"><ui:SymbolIcon Symbol="Gauge24" Margin="0,0,12,0" /><TextBlock Text="Auslastung" /></StackPanel></ListBoxItem>
                 <ListBoxItem><StackPanel Orientation="Horizontal"><ui:SymbolIcon Symbol="History24" Margin="0,0,12,0" /><TextBlock Text="Protokoll" /></StackPanel></ListBoxItem>
                 <ListBoxItem x:Name="UsersNav" Visibility="Collapsed"><StackPanel Orientation="Horizontal"><ui:SymbolIcon Symbol="People24" Margin="0,0,12,0" /><TextBlock Text="Benutzer" /></StackPanel></ListBoxItem>
                 <ListBoxItem><StackPanel Orientation="Horizontal"><ui:SymbolIcon Symbol="Settings24" Margin="0,0,12,0" /><TextBlock Text="Einstellungen" /></StackPanel></ListBoxItem>
@@ -343,6 +344,79 @@
                         </TabItem>
                     </TabControl>
                 </Grid>
+
+                <!-- ===== Auslastung ===== -->
+                <ScrollViewer x:Name="LoadPage" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <StackPanel.Resources>
+                            <Style x:Key="Now" TargetType="TextBlock">
+                                <Setter Property="FontSize" Value="20" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                                <Setter Property="HorizontalAlignment" Value="Right" />
+                            </Style>
+                            <Style x:Key="ChartArea" TargetType="Grid">
+                                <Setter Property="Height" Value="110" />
+                                <Setter Property="Margin" Value="0,8,0,0" />
+                                <Setter Property="ClipToBounds" Value="True" />
+                                <Setter Property="Background" Value="Transparent" />
+                            </Style>
+                            <Style TargetType="Polyline">
+                                <Setter Property="Stroke" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                                <Setter Property="StrokeThickness" Value="1.5" />
+                                <Setter Property="StrokeLineJoin" Value="Round" />
+                            </Style>
+                        </StackPanel.Resources>
+                        <TextBlock x:Name="MetricsInfo" Style="{StaticResource Secondary}" Margin="0,0,0,12" />
+                        <StackPanel x:Name="MetricsCharts">
+                            <UniformGrid Columns="2">
+                                <Border Style="{StaticResource Card}" Margin="0,0,8,8">
+                                    <StackPanel>
+                                        <DockPanel><TextBlock x:Name="CpuNow" DockPanel.Dock="Right" Style="{StaticResource Now}" /><TextBlock Text="Prozessor" FontWeight="SemiBold" /></DockPanel>
+                                        <TextBlock Text="0 – 100 %" Style="{StaticResource Secondary}" />
+                                        <Grid Style="{StaticResource ChartArea}" SizeChanged="OnChartSize"><Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" /><Polyline x:Name="CpuLine" /></Grid>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource Card}" Margin="0,0,0,8">
+                                    <StackPanel>
+                                        <DockPanel><TextBlock x:Name="MemNow" DockPanel.Dock="Right" Style="{StaticResource Now}" /><TextBlock Text="Arbeitsspeicher" FontWeight="SemiBold" /></DockPanel>
+                                        <TextBlock x:Name="MemSub" Style="{StaticResource Secondary}" />
+                                        <Grid Style="{StaticResource ChartArea}" SizeChanged="OnChartSize"><Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" /><Polyline x:Name="MemLine" /></Grid>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource Card}" Margin="0,0,8,8">
+                                    <StackPanel>
+                                        <DockPanel><TextBlock x:Name="NetNow" DockPanel.Dock="Right" Style="{StaticResource Now}" FontSize="15" /><TextBlock Text="Netzwerk" FontWeight="SemiBold" /></DockPanel>
+                                        <TextBlock x:Name="NetSub" Style="{StaticResource Secondary}" />
+                                        <Grid Style="{StaticResource ChartArea}" SizeChanged="OnChartSize"><Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" /><Polyline x:Name="NetOutLine" Stroke="#E8A33D" /><Polyline x:Name="NetInLine" /></Grid>
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="TempCard" Style="{StaticResource Card}" Margin="0,0,0,8">
+                                    <StackPanel>
+                                        <DockPanel><TextBlock x:Name="TempNow" DockPanel.Dock="Right" Style="{StaticResource Now}" /><TextBlock Text="Temperatur (CPU)" FontWeight="SemiBold" /></DockPanel>
+                                        <TextBlock Text="0 – 100 °C" Style="{StaticResource Secondary}" />
+                                        <Grid Style="{StaticResource ChartArea}" SizeChanged="OnChartSize"><Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" /><Polyline x:Name="TempLine" /></Grid>
+                                    </StackPanel>
+                                </Border>
+                            </UniformGrid>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="Speicherplatz (überwachte Ordner und Ausgabe)" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="DiskEmpty" Text="Keine Ordner eingerichtet oder nicht erreichbar." Style="{StaticResource Secondary}" Margin="0,8,0,0" />
+                                    <ItemsControl x:Name="DiskList">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Margin="0,10,0,0">
+                                                    <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Text}" Style="{StaticResource Secondary}" /><TextBlock Text="{Binding Path}" TextTrimming="CharacterEllipsis" /></DockPanel>
+                                                    <ProgressBar Value="{Binding UsedPercent, Mode=OneWay}" Maximum="100" Margin="0,4,0,0" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
 
                 <!-- ===== Protokoll ===== -->
                 <Grid x:Name="LogPage" Grid.Row="1" Visibility="Collapsed">

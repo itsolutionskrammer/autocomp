@@ -43,6 +43,7 @@ public partial class MainWindow
         UserRoleBox.ItemsSource = new[] { Roles.User, Roles.Admin };
         FingerprintBox.Text = con.Config.Fingerprint;
         InitLogPage();
+        _metricsTimer.Tick += async (_, _) => await RefreshMetrics();
 
         con.SettingsReplaced += BindSettings;
         con.Loaded += OnServerLoaded;
@@ -197,17 +198,71 @@ public partial class MainWindow
     }
 
     /// <summary>In der Reihenfolge der Navigationseinträge.</summary>
-    UIElement[] Pages => [QueuePage, ProfilesPage, FoldersPage, StatsPage, LogPage, UsersPage, SettingsPage];
+    UIElement[] Pages => [QueuePage, ProfilesPage, FoldersPage, StatsPage, LoadPage, LogPage, UsersPage, SettingsPage];
 
     async void OnNavigate(object sender, SelectionChangedEventArgs e)
     {
         if (QueuePage is null) return; // während InitializeComponent
         var pages = Pages;
         for (var i = 0; i < pages.Length; i++) pages[i].Visibility = i == Nav.SelectedIndex ? Visibility.Visible : Visibility.Collapsed;
+        _metricsTimer.IsEnabled = LoadPage.Visibility == Visibility.Visible;
         await Save();
         if (LogPage.Visibility == Visibility.Visible) UpdateLogCount();
         if (StatsPage.Visibility == Visibility.Visible) await RefreshStats();
+        if (LoadPage.Visibility == Visibility.Visible) await RefreshMetrics();
         if (UsersPage.Visibility == Visibility.Visible) await RefreshUsers();
+    }
+
+    // ---------- Auslastung ----------
+
+    readonly DispatcherTimer _metricsTimer = new() { Interval = TimeSpan.FromSeconds(MetricsDto.IntervalSeconds) };
+    MetricsDto? _metrics;
+
+    /// <summary>Nur solange die Seite offen ist (Timer läuft nur dann).</summary>
+    async Task RefreshMetrics()
+    {
+        try { _metrics = await _con.Hub.InvokeAsync<MetricsDto>("GetMetrics"); }
+        catch (Exception)
+        {
+            _metrics = null;
+            MetricsInfo.Text = _con.IsConnected ? "Die Auslastung zeigt erst ein aktualisierter Server (ab 2.5)." : "Keine Verbindung zum Server.";
+            MetricsCharts.Visibility = Visibility.Collapsed;
+            return;
+        }
+        DrawMetrics();
+    }
+
+    void OnChartSize(object sender, SizeChangedEventArgs e) => DrawMetrics();
+
+    void DrawMetrics()
+    {
+        if (_metrics is not { } m) return;
+        var s = m.Samples;
+        var last = s.LastOrDefault();
+        MetricsInfo.Text = m.Note ?? $"Server {_con.Info?.Machine} · letzte Stunde, alle {MetricsDto.IntervalSeconds} s · {m.Cores} Kerne"
+                                     + (s.Count < 2 ? " · sammelt gerade erste Werte …" : "");
+        MetricsCharts.Visibility = m.Note is null ? Visibility.Visible : Visibility.Collapsed;
+        CpuNow.Text = last is null ? "–" : $"{last.Cpu:0} %";
+        MemNow.Text = last is null ? "–" : $"{last.Memory:0} %";
+        MemSub.Text = last is null ? "" : $"{Chart.Gb(m.MemoryTotal * last.Memory / 100)} von {Chart.Gb(m.MemoryTotal)} belegt";
+        var netMax = Chart.NetMax(s.Select(x => Math.Max(x.NetIn, x.NetOut)));
+        NetNow.Text = last is null ? "–" : $"↓ {Chart.Rate(last.NetIn)}   ↑ {Chart.Rate(last.NetOut)}";
+        NetSub.Text = $"0 – {Chart.Rate(netMax)} · blau empfangen, orange gesendet";
+        TempCard.Visibility = s.Any(x => x.Temp is not null) ? Visibility.Visible : Visibility.Hidden;
+        TempNow.Text = last?.Temp is { } t ? $"{t:0} °C" : "–";
+        Draw(CpuLine, s.Select(x => x.Cpu), 100);
+        Draw(MemLine, s.Select(x => x.Memory), 100);
+        Draw(NetInLine, s.Select(x => x.NetIn), netMax);
+        Draw(NetOutLine, s.Select(x => x.NetOut), netMax);
+        Draw(TempLine, s.Select(x => x.Temp ?? 0), 100);
+        DiskList.ItemsSource = m.Disks;
+        DiskEmpty.Visibility = m.Disks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    static void Draw(System.Windows.Shapes.Polyline line, IEnumerable<double> values, double max)
+    {
+        var area = (FrameworkElement)line.Parent;
+        line.Points = new System.Windows.Media.PointCollection(Chart.Points(values.ToList(), max, area.ActualWidth, area.ActualHeight).Select(p => new Point(p.X, p.Y)));
     }
 
     // ---------- Warteschlange ----------
