@@ -75,15 +75,25 @@ const I = {
     file: icon('<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>'),
     up: icon('<path d="M12 19V5M5 12l7-7 7 7"/>'),
     alert: icon('<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/>'),
+    sliders: icon('<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>'),
+    users: icon('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>'),
+    gear: icon('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
 };
 
+/** edit: Seite mit Eingabefeldern – nicht bei jeder Job-Änderung neu zeichnen (Fokus, offene Auswahllisten). */
 const Pages = [
     { id: "", title: "Übersicht", icon: I.home, render: renderHome },
     { id: "queue", title: "Warteschlange", icon: I.queue, render: renderQueue },
+    { id: "profiles", title: "Profile", icon: I.sliders, render: renderProfiles, edit: true },
+    { id: "folders", title: "Ordner & Ausgabe", icon: I.folder, render: renderFolders, edit: true },
     { id: "stats", title: "Statistik", icon: I.stats, render: renderStats },
     { id: "load", title: "Auslastung", icon: I.load, render: renderLoad },
     { id: "log", title: "Protokoll", icon: I.log, render: renderLog },
+    { id: "users", title: "Benutzer", icon: I.users, render: renderUsers, edit: true, admin: true },
+    { id: "settings", title: "Einstellungen", icon: I.gear, render: renderSettings, edit: true },
 ];
+const page = id => Pages.find(p => p.id === id);
+const isAdmin = () => app.me?.role === "Administrator";
 
 // ---------- Anmeldung ----------
 
@@ -145,7 +155,12 @@ async function start() {
     hub.on("JobChanged", j => { app.jobs.set(j.id, j); scheduleRender(); });
     hub.on("JobRemoved", id => { app.jobs.delete(id); scheduleRender(); });
     hub.on("PausedChanged", p => { app.paused = p; scheduleRender(); });
-    hub.on("SettingsChanged", json => { app.settings = JSON.parse(json); });
+    hub.on("SettingsChanged", json => { // eigene ungespeicherte Eingaben nicht überschreiben (wie in den Apps)
+        if (app.dirty) return;
+        app.settings = JSON.parse(json);
+        if (page(app.page).edit && !$("#browser")) renderShell();
+    });
+    hub.on("ToolsProgress", s => { app.toolsStatus = s; const el = $("#toolsStatus"); if (el) el.textContent = s; });
     hub.on("StatsChanged", () => { app.stats = null; if (app.page === "" || app.page === "stats") loadStats(); });
     hub.on("LogWritten", e => {
         app.log.unshift(e);
@@ -173,7 +188,9 @@ const is401 = e => e?.statusCode === 401 || /401|Unauthorized/.test(String(e))
 async function loadState() {
     const s = await app.hub.invoke("GetState");
     app.me = s.me; app.server = s.server; app.paused = s.paused;
-    app.settings = JSON.parse(s.settings);
+    app.settings = JSON.parse(s.settings); app.dirty = false;
+    app.dataPath = s.dataPath;
+    app.users = null;
     app.jobs = new Map(s.jobs.map(j => [j.id, j]));
     app.connected = true;
     app.log = await app.hub.invoke("GetLog", localIso(daysAgo(2))).catch(() => []);
@@ -185,13 +202,14 @@ async function loadState() {
 
 function route() {
     const id = location.hash.replace(/^#\/?/, "");
-    app.page = Pages.some(p => p.id === id) ? id : "";
+    app.page = page(id) && !(page(id).admin && app.me && !isAdmin()) ? id : "";
     clearInterval(app.metricsTimer);
     if (app.connected && (app.page === "" || app.page === "load")) {
         loadMetrics();
         app.metricsTimer = setInterval(loadMetrics, 5000);
     }
     if (app.connected && (app.page === "" || app.page === "stats") && !app.stats) loadStats();
+    if (app.connected && app.page === "users" && !app.users) loadUsers();
     renderShell();
 }
 
@@ -212,17 +230,20 @@ function renderShell() {
         $("#logoutBtn").onclick = logout;
         shell = $(".shell");
     }
-    for (const a of shell.querySelectorAll(".nav a")) a.classList.toggle("active", a.dataset.page === app.page);
+    for (const a of shell.querySelectorAll(".nav a")) {
+        a.classList.toggle("active", a.dataset.page === app.page);
+        a.classList.toggle("hidden", !!page(a.dataset.page).admin && !isAdmin());
+    }
     $("#serverName").textContent = app.server ? `${app.server.machine} · v${app.server.version}` : "";
     $("#meName").textContent = app.me ? `${app.me.name} (${app.me.role})` : "";
-    const page = Pages.find(p => p.id === app.page);
-    document.title = `AutoComp – ${page.title}`;
+    const current = page(app.page);
+    document.title = `AutoComp – ${current.title}`;
     const main = $("#main");
     const banner = app.connected ? "" : `<div class="banner">${I.alert}<span>Keine Verbindung zum Server – verbinde neu …</span></div>`;
     const scroll = window.scrollY;
     const focus = document.activeElement?.id, sel = [document.activeElement?.selectionStart, document.activeElement?.selectionEnd];
-    main.innerHTML = banner + (app.server ? page.render() : `<div class="empty">Verbinde …</div>`);
-    page.bind?.(main);
+    main.innerHTML = banner + (app.server ? current.render() : `<div class="empty">Verbinde …</div>`);
+    if (app.server) { current.bind?.(main); bindSettings(main); }
     if (focus && document.getElementById(focus)) { const el = document.getElementById(focus); el.focus(); try { el.setSelectionRange(...sel); } catch { } }
     window.scrollTo(0, scroll);
 }
@@ -230,7 +251,7 @@ function renderShell() {
 /** Viele Job-Änderungen pro Sekunde → höchstens alle 250 ms neu zeichnen. */
 function scheduleRender() {
     if (app.renderTimer) return;
-    app.renderTimer = setTimeout(() => { app.renderTimer = 0; if (!$("#browser")) renderShell(); }, 250);
+    app.renderTimer = setTimeout(() => { app.renderTimer = 0; if (!$("#browser") && !page(app.page).edit) renderShell(); }, 250);
 }
 
 const head = (title, actions = "") => `<div class="head"><h1>${title}</h1><div class="actions">${actions}</div></div>`;
@@ -335,54 +356,72 @@ function bindQueueActions(main) {
     main.querySelectorAll("[data-filter]").forEach(b => b.onclick = e => { e.preventDefault(); app.queueFilter = b.dataset.filter; location.hash = "#/queue"; renderShell(); });
     main.querySelectorAll("[data-cancel]").forEach(b => b.onclick = () => call("Cancel", b.dataset.cancel));
 }
-Pages[0].bind = Pages[1].bind = bindQueueActions;
+page("").bind = page("queue").bind = bindQueueActions;
 
 // ---------- Dateiauswahl auf dem Server ----------
 
 async function openBrowser() {
-    const chosen = new Set();
-    const overlay = document.createElement("div");
-    overlay.className = "overlay"; overlay.id = "browser";
-    overlay.innerHTML = `<div class="dialog" role="dialog" aria-modal="true" aria-label="Dateien hinzufügen">
-        <header><h2>Dateien oder Ordner hinzufügen</h2><div class="small muted">Ordner werden mit allen Videos darin eingereiht.</div>
-            <div class="path"><button class="btn icon" id="bUp" title="Nach oben">${I.up}</button><input type="text" id="bPath" spellcheck="false"></div></header>
-        <div class="entries" id="bList"></div>
-        <footer><span class="small muted grow" id="bCount"></span><button class="btn" id="bCancel">Abbrechen</button>
-            <button class="btn primary" id="bAdd" disabled>Hinzufügen</button></footer></div>`;
-    document.body.append(overlay);
-    const close = () => { overlay.remove(); renderShell(); };
-    let current = "";
-    const count = () => { $("#bCount").textContent = chosen.size ? `${chosen.size} ausgewählt` : ""; $("#bAdd").disabled = !chosen.size; };
-    async function show(path) {
-        let entries;
-        try { entries = await app.hub.invoke("ListDir", path); }
-        catch (e) { toast(errText(e), true); return; }
-        current = path;
-        $("#bPath").value = path;
-        $("#bList").innerHTML = entries.length ? entries.map((e, i) => `
-            <label class="entry ${e.isDir ? "dir" : ""}" data-i="${i}">
-                <input type="checkbox" ${chosen.has(e.path) ? "checked" : ""}>${e.isDir ? I.folder : I.file}
-                <span class="grow ellipsis">${esc(e.name)}</span><span class="small muted">${e.isDir ? "" : size(e.size)}</span></label>`).join("")
-            : `<div class="empty">Keine Videos oder Ordner hier.</div>`;
-        $("#bList").querySelectorAll(".entry").forEach(el => {
-            const e = entries[+el.dataset.i];
-            el.querySelector("input").onchange = ev => { ev.target.checked ? chosen.add(e.path) : chosen.delete(e.path); count(); };
-            if (e.isDir) el.querySelector("span").onclick = ev => { ev.preventDefault(); show(e.path); };
-        });
-    }
-    $("#bUp").onclick = () => current && show(parentOf(current));
-    $("#bPath").onkeydown = e => { if (e.key === "Enter") show($("#bPath").value.trim()); };
-    $("#bCancel").onclick = close;
-    overlay.onclick = e => { if (e.target === overlay) close(); };
-    overlay.onkeydown = e => { if (e.key === "Escape") close(); };
-    $("#bAdd").onclick = async () => {
-        await call("Add", [...chosen]);
-        toast(`${chosen.size} ${chosen.size === 1 ? "Eintrag" : "Einträge"} eingereiht.`);
-        close();
-    };
-    const folders = app.settings?.Folders ?? [];
-    await show(folders.length ? folders[0].Path : "");
-    $("#bPath").focus();
+    const paths = await pickOnServer({ title: "Dateien oder Ordner hinzufügen", hint: "Ordner werden mit allen Videos darin eingereiht.", mode: "multi",
+        start: app.settings?.Folders?.[0]?.Path ?? "" });
+    if (!paths) return;
+    await call("Add", paths);
+    toast(`${paths.length} ${paths.length === 1 ? "Eintrag" : "Einträge"} eingereiht.`);
+}
+
+/**
+ * Datei-/Ordnerauswahl über ListDir. mode: "multi" (Dateien und Ordner ankreuzen), "folder" (einen Ordner), "file" (eine Datei).
+ * @returns Gewählte Server-Pfade oder null (abgebrochen).
+ */
+function pickOnServer({ title, hint = "", mode, start = "" }) {
+    return new Promise(resolve => {
+        const chosen = new Set();
+        const overlay = document.createElement("div");
+        overlay.className = "overlay"; overlay.id = "browser";
+        const okText = { multi: "Hinzufügen", folder: "Diesen Ordner wählen", file: "" }[mode];
+        overlay.innerHTML = `<div class="dialog" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+            <header><h2>${esc(title)}</h2>${hint ? `<div class="small muted">${esc(hint)}</div>` : ""}
+                <div class="path"><button class="btn icon" id="bUp" title="Nach oben">${I.up}</button><input type="text" id="bPath" spellcheck="false"></div></header>
+            <div class="entries" id="bList"></div>
+            <footer><span class="small muted grow" id="bCount"></span><button class="btn" id="bCancel">Abbrechen</button>
+                ${okText ? `<button class="btn primary" id="bOk" disabled>${okText}</button>` : ""}</footer></div>`;
+        document.body.append(overlay);
+        const close = result => { overlay.remove(); renderShell(); resolve(result); };
+        let current = "";
+        const update = () => {
+            if (mode === "multi") $("#bCount").textContent = chosen.size ? `${chosen.size} ausgewählt` : "";
+            if (okText) $("#bOk").disabled = mode === "multi" ? !chosen.size : !current;
+        };
+        async function show(path) {
+            let entries;
+            try { entries = await app.hub.invoke("ListDir", path); }
+            catch (e) { toast(errText(e), true); return false; }
+            if (mode === "folder") entries = entries.filter(e => e.isDir);
+            current = path;
+            $("#bPath").value = path;
+            const tag = mode === "multi" ? "label" : "div";
+            $("#bList").innerHTML = entries.length ? entries.map((e, i) => `
+                <${tag} class="entry ${e.isDir ? "dir" : ""}" data-i="${i}">
+                    ${mode === "multi" ? `<input type="checkbox" ${chosen.has(e.path) ? "checked" : ""}>` : ""}${e.isDir ? I.folder : I.file}
+                    <span class="grow ellipsis">${esc(e.name)}</span><span class="small muted">${e.isDir ? "" : size(e.size)}</span></${tag}>`).join("")
+                : `<div class="empty">${mode === "folder" ? "Keine Unterordner." : "Keine Dateien oder Ordner hier."}</div>`;
+            $("#bList").querySelectorAll(".entry").forEach(el => {
+                const e = entries[+el.dataset.i];
+                if (mode === "multi") {
+                    el.querySelector("input").onchange = ev => { ev.target.checked ? chosen.add(e.path) : chosen.delete(e.path); update(); };
+                    if (e.isDir) el.querySelector("span").onclick = ev => { ev.preventDefault(); show(e.path); };
+                } else el.onclick = () => e.isDir ? show(e.path) : close([e.path]);
+            });
+            update();
+            return true;
+        }
+        $("#bUp").onclick = () => current && show(parentOf(current));
+        $("#bPath").onkeydown = e => { if (e.key === "Enter") show($("#bPath").value.trim()); };
+        $("#bCancel").onclick = () => close(null);
+        if (okText) $("#bOk").onclick = () => close(mode === "multi" ? [...chosen] : [current]);
+        overlay.onclick = e => { if (e.target === overlay) close(null); };
+        overlay.onkeydown = e => { if (e.key === "Escape") close(null); };
+        show(start).then(ok => ok || show("")).then(() => $("#bPath").focus());
+    });
 }
 
 // ---------- Statistik ----------
@@ -424,7 +463,7 @@ function renderStats() {
         </div></div>
         <div class="col aside"><div class="card"><h2>Verlauf</h2>${s.recent.length ? `<div class="list">${s.recent.slice(0, 100).map(recentRow).join("")}</div>` : `<div class="empty">Keine Daten.</div>`}</div></div></div>`;
 }
-Pages[2].bind = main => main.querySelectorAll("[data-range]").forEach(b => b.onclick = () => { app.statsRange = b.dataset.range; renderShell(); loadStats(); });
+page("stats").bind = main => main.querySelectorAll("[data-range]").forEach(b => b.onclick = () => { app.statsRange = b.dataset.range; renderShell(); loadStats(); });
 
 // ---------- Auslastung ----------
 
@@ -493,9 +532,387 @@ function renderLog() {
             ${rows.length > 400 ? `<div class="empty small">${rows.length - 400} ältere Einträge – Suche eingrenzen.</div>` : ""}`
             : `<div class="empty">Keine Einträge.</div>`}</div>`;
 }
-Pages[4].bind = main => {
+page("log").bind = main => {
     main.querySelectorAll("[data-level]").forEach(b => b.onclick = () => { app.logLevel = +b.dataset.level; renderShell(); });
     $("#logSearch").oninput = e => { app.logSearch = e.target.value; scheduleRender(); };
+};
+
+// ---------- Einstellungen bearbeiten (Profile, Ordner, Werkzeuge) ----------
+// Felder mit data-set="Pfad.im.Settings-JSON" schreiben beim Tippen in app.settings und speichern beim Verlassen (change).
+// Optimistische Sperre wie in den Apps: Revision mitschicken; bei Konflikt lädt die Seite den Serverstand neu.
+
+const isLinux = () => (app.dataPath ?? "").startsWith("/");
+
+function setPath(path, value) {
+    const keys = path.split(".");
+    let o = app.settings;
+    for (const k of keys.slice(0, -1)) o = o[k];
+    o[keys.at(-1)] = value;
+}
+
+function bindSettings(main) {
+    main.querySelectorAll("[data-set]").forEach(el => {
+        const read = () => el.type === "checkbox" ? el.checked : el.type === "number" ? Math.max(0, parseFloat(el.value) || 0) : el.value;
+        el.oninput = () => { setPath(el.dataset.set, read()); app.dirty = true; updatePreview(); };
+        el.onchange = () => { setPath(el.dataset.set, read()); app.dirty = true; saveSettings(el.tagName === "SELECT" || el.type === "checkbox"); };
+    });
+}
+
+let saving = Promise.resolve();
+/** Speichert nacheinander (nie zwei SaveSettings gleichzeitig – sonst Konflikt mit sich selbst). */
+function saveSettings(rerender = false) {
+    saving = saving.then(async () => {
+        if (!app.dirty) return;
+        app.dirty = false;
+        try { app.settings.Revision = await app.hub.invoke("SaveSettings", JSON.stringify(app.settings)); }
+        catch (e) {
+            toast(errText(e), true);
+            try { app.settings = JSON.parse((await app.hub.invoke("GetState")).settings); } catch { /* Verbindung weg: loadState beim Wiederverbinden */ }
+            rerender = true;
+        }
+        if (rerender && page(app.page).edit && !$("#browser")) renderShell();
+    });
+    return saving;
+}
+
+/** Ändert app.settings per Code (Hinzufügen/Entfernen) und speichert. */
+function edit(change) {
+    change(app.settings);
+    app.dirty = true;
+    return saveSettings(true);
+}
+
+const field = (label, input, hint = "") => `<label class="field"><span class="flabel">${label}</span>${input}${hint ? `<span class="hint">${hint}</span>` : ""}</label>`;
+const text = (path, value, attrs = "") => `<input type="text" data-set="${path}" value="${esc(value)}" spellcheck="false" ${attrs}>`;
+const check = (path, value, label, attrs = "") => `<label class="check"><input type="checkbox" data-set="${path}" ${value ? "checked" : ""} ${attrs}><span>${label}</span></label>`;
+const select = (path, value, options, attrs = "") =>
+    `<select data-set="${path}" ${attrs}>${options.map(([v, t]) => `<option value="${esc(v)}" ${v === value ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
+/** Pfadfeld mit Knopf für die Dateiauswahl auf dem Server. */
+const pathInput = (path, value, pick, attrs = "") =>
+    `<div class="path-input">${text(path, value, attrs)}<button class="btn icon" type="button" data-pick="${path}" data-mode="${pick}" title="Auf dem Server auswählen" ${attrs}>${I.folder}</button></div>`;
+
+function bindPickers(main) {
+    main.querySelectorAll("[data-pick]").forEach(b => b.onclick = async () => {
+        const current = b.parentElement.querySelector("input").value;
+        const paths = await pickOnServer({ title: b.dataset.mode === "folder" ? "Ordner auf dem Server wählen" : "Programm auf dem Server wählen",
+            mode: b.dataset.mode, start: b.dataset.mode === "folder" ? current : parentOf(current) });
+        if (paths) edit(() => setPath(b.dataset.pick, paths[0]));
+    });
+}
+
+// ---------- Profile ----------
+
+const GpuText = { Aus: "Aus – Prozessor", H264: "H.264", H265: "H.265 (HEVC)", AV1: "AV1" };
+const uuid = () => "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
+
+function renderProfiles() {
+    const profiles = app.settings.Profiles;
+    app.profile = Math.min(app.profile ?? 0, profiles.length - 1);
+    const p = profiles[app.profile];
+    const list = `<div class="card plist"><div class="list">${profiles.map((x, i) => `
+        <button class="pitem ${i === app.profile ? "active" : ""}" data-profile="${i}"><b class="ellipsis">${esc(x.Name)}</b>
+            <span class="small muted ellipsis">${esc(x.Extensions)} → ${esc(x.OutputExtension)} · ${x.Engine === "Ffmpeg" ? "ffmpeg" : "HandBrake"}${x.Gpu !== "Aus" ? " · GPU" : ""}</span></button>`).join("")}</div>
+        <div class="hint">Das erste Profil, dessen Dateiendungen passen, wird verwendet.</div></div>`;
+    const actions = `<button class="btn" data-act="delProfile" ${p ? "" : "disabled"}>${I.x} Löschen</button><button class="btn primary" data-act="addProfile">${I.plus} Neues Profil</button>`;
+    return head("Profile", actions) + `<div class="master">${list}${p ? profileEditor(p, `Profiles.${app.profile}`) : `<div class="card empty">Noch kein Profil – lege eins an.</div>`}</div>`;
+}
+
+function profileEditor(p, at) {
+    const hb = p.Engine === "HandBrake";
+    let preset = "";
+    if (hb) {
+        const cached = app.presets?.[p.Id];
+        if (p.PresetFile && cached?.file !== p.PresetFile) loadPresets(p);
+        const names = cached?.file === p.PresetFile ? cached.names : null;
+        preset = `<div class="sub-card"><b>HandBrake-Preset (JSON)</b>
+            <div class="hint">In der HandBrake-Oberfläche unter Voreinstellungen → Exportieren gespeicherte Datei einspielen. Argumente unten ergänzen bzw. überschreiben einzelne Werte des Presets.</div>
+            <div class="row-btns"><label class="btn">${I.file} JSON-Preset importieren …<input type="file" id="presetFile" accept=".json,application/json" hidden></label>
+                ${p.PresetFile ? `<button class="btn danger" data-act="removePreset">Entfernen</button>` : ""}</div>
+            ${!p.PresetFile ? "" : names === null ? `<div class="hint">Lade Presets …</div>`
+                : names.length ? field(`Datei: ${esc(fileName(p.PresetFile))} · ${names.length} Preset(s) – verwendet wird`, select(`${at}.PresetName`, p.PresetName, [["", "– keins –"], ...names.map(n => [n, n])]))
+                : `<div class="hint warn">Preset-Datei fehlt auf dem Server oder ist ungültig: ${esc(p.PresetFile)} – bitte neu importieren.</div>`}</div>`;
+    }
+    if (app.gpuInfo === undefined) loadGpuInfo();
+    return `<div class="card form">
+        ${field("Name", text(`${at}.Name`, p.Name))}
+        ${field("Eingangs-Container (Dateiendungen, kommagetrennt)", text(`${at}.Extensions`, p.Extensions, `placeholder="mkv, mp4, mov"`))}
+        ${field("Werkzeug", select(`${at}.Engine`, p.Engine, [["HandBrake", "HandBrake"], ["Ffmpeg", "ffmpeg"]]))}
+        ${preset}
+        ${field("Argumente", text(`${at}.Args`, p.Args, `class="mono-input"`), `<span id="argsHint">${argsHint(p)}</span>`)}
+        ${field("Grafikkarte (Hardware-Kodierung)", select(`${at}.Gpu`, p.Gpu, Object.entries(GpuText)),
+            "Komprimiert mit der Grafikkarte des Servers statt mit dem Prozessor: meist um ein Vielfaches schneller, bei gleicher Qualitätsstufe etwas größere Dateien. AutoComp ersetzt dafür den Video-Encoder in den Argumenten; kann die Grafikkarte das Format nicht, komprimiert der Prozessor."
+            + (app.gpuInfo ? `<br>Auf dem Server: ${esc(app.gpuInfo)}` : app.gpuInfo === null ? "" : "<br>Grafikkarte des Servers wird geprüft …"))}
+        <div class="grid g2">
+            ${field("Ausgabe-Container", text(`${at}.OutputExtension`, p.OutputExtension, `placeholder="mkv"`))}
+            ${field("Tag nach dem Komprimieren (ffmpeg, key=value)", text(`${at}.Tag`, p.Tag, `placeholder="comment=autocomp – leer = kein Tag"`),
+                "Dateien, die diesen Tag bereits tragen, werden nicht erneut komprimiert.")}
+        </div>
+        ${field("Umbenennen", text(`${at}.RenamePattern`, p.RenamePattern, `placeholder="{name}_komprimiert"`), `<span id="preview">${esc(preview(p))}</span>
+            <br>Platzhalter: {name} {ext} {date} {profile}. Existiert die Zieldatei schon, wird sie überschrieben – auch das Original.`)}
+    </div>`;
+}
+
+function argsHint(p) {
+    if (p.Engine !== "HandBrake") return "ffmpeg-Optionen zwischen Ein- und Ausgabe, z.B. -c:v libx265 -crf 26 -c:a copy. Ein-/Ausgabe setzt AutoComp.";
+    return p.PresetFile && p.PresetName
+        ? `Zusätzliche HandBrakeCLI-Optionen zum Preset „${esc(p.PresetName)}“ (optional), z.B. -q 22. Ein-/Ausgabe setzt AutoComp.`
+        : "HandBrakeCLI-Optionen, z.B. --preset \"Fast 1080p30\" oder -e x265 -q 24 --all-audio. Ein-/Ausgabe setzt AutoComp.";
+}
+
+/** Wie Encoder.OutputName. */
+function preview(p) {
+    const ext = p.Extensions.split(",")[0].trim().replace(/^\./, "") || "mkv";
+    const d = new Date();
+    const name = (p.RenamePattern.trim() || "{name}").replaceAll("{name}", "Urlaub").replaceAll("{ext}", ext)
+        .replaceAll("{date}", `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`).replaceAll("{profile}", p.Name)
+        .replace(/[\\/:*?"<>|]/g, "_").trim();
+    return `Beispiel: Urlaub.${ext} → ${name}.${p.OutputExtension.replace(/^\./, "")}`;
+}
+
+function updatePreview() {
+    const p = app.page === "profiles" && app.settings.Profiles[app.profile];
+    if (!p) return;
+    if ($("#preview")) $("#preview").textContent = preview(p);
+    const item = $(`[data-profile="${app.profile}"] b`);
+    if (item) item.textContent = p.Name;
+}
+
+async function loadPresets(p) {
+    app.presets ??= {};
+    app.presets[p.Id] = { file: p.PresetFile, names: null };
+    let names;
+    try { names = await app.hub.invoke("PresetNames", p.Id); } catch { names = []; }
+    app.presets[p.Id] = { file: p.PresetFile, names };
+    if (app.page === "profiles" && !$("#browser")) renderShell();
+}
+
+async function loadGpuInfo() {
+    app.gpuInfo = ""; // läuft
+    try { app.gpuInfo = await app.hub.invoke("GpuInfo"); } catch { app.gpuInfo = null; }
+    if (app.page === "profiles" && !$("#browser")) renderShell();
+}
+
+page("profiles").bind = main => {
+    main.querySelectorAll("[data-profile]").forEach(b => b.onclick = () => { app.profile = +b.dataset.profile; renderShell(); });
+    const act = {
+        addProfile: () => edit(s => {
+            s.Profiles.push({ Id: uuid(), Name: "Neues Profil", Extensions: "mkv", Engine: "Ffmpeg", Args: "-c:v libx265 -crf 26 -c:a copy",
+                OutputExtension: "mkv", Tag: "comment=autocomp", RenamePattern: "{name}", PresetFile: "", PresetName: "", Gpu: "Aus" });
+            app.profile = s.Profiles.length - 1;
+        }),
+        delProfile: () => {
+            const p = app.settings.Profiles[app.profile];
+            if (p && confirm(`Profil „${p.Name}“ löschen?`)) edit(s => s.Profiles.splice(app.profile, 1));
+        },
+        removePreset: () => edit(s => { const p = s.Profiles[app.profile]; p.PresetFile = p.PresetName = ""; }),
+    };
+    main.querySelectorAll("[data-act]").forEach(b => b.onclick = () => act[b.dataset.act]());
+    const input = $("#presetFile");
+    if (input) input.onchange = async () => {
+        const file = input.files[0], p = app.settings.Profiles[app.profile];
+        if (!file) return;
+        if (file.size > 5e6) { toast("Die Datei ist zu groß für ein HandBrake-Preset.", true); return; }
+        await saveSettings(); // der Server kennt das Profil erst nach dem Speichern
+        try { await call("ImportPreset", p.Id, file.name, await file.text()); toast("Preset importiert."); } catch { /* Meldung kam schon */ }
+    };
+};
+
+// ---------- Ordner & Ausgabe ----------
+
+function renderFolders() {
+    const s = app.settings;
+    return head("Ordner & Ausgabe") + `
+        <div class="card form"><h2>Überwachte Ordner</h2>
+            <div class="hint">Der Server komprimiert neue Videos in diesen Ordnern automatisch – auch wenn niemand angemeldet ist. Pfade gelten auf dem Server.</div>
+            ${s.Folders.length ? `<div class="list">${s.Folders.map((f, i) => `
+                <div class="row">${I.folder}<span class="grow ellipsis" title="${esc(f.Path)}">${esc(f.Path)}</span>
+                    ${check(`Folders.${i}.Recursive`, f.Recursive, "Unterordner")}
+                    <button class="btn icon danger" title="Entfernen" data-remove-folder="${i}">${I.x}</button></div>`).join("")}</div>`
+                : `<div class="empty">Noch kein Ordner – Dateien lassen sich trotzdem über die Warteschlange hinzufügen.</div>`}
+            <div class="row-btns"><button class="btn" data-act="addFolder">${I.plus} Ordner hinzufügen</button></div>
+        </div>
+        <div class="card form"><h2>Ausgabe</h2>
+            ${field("Ausgabeordner", pathInput("OutputFolder", s.OutputFolder, "folder", `placeholder="leer = neben der Originaldatei"`))}
+            ${check("DeleteOriginal", s.DeleteOriginal, isLinux()
+                ? "Original nach Erfolg in den Papierkorb verschieben – auf dem Linux-Server gibt es keinen, das Original bleibt erhalten"
+                : "Original nach Erfolg in den Papierkorb verschieben (nur lokale Laufwerke)")}
+            ${check("DiscardIfLarger", s.DiscardIfLarger, "Ergebnis verwerfen, wenn es nicht kleiner als das Original ist")}
+            ${field("Mindestgröße (MB) – kleinere Dateien werden übersprungen", `<input type="number" min="0" step="1" data-set="MinSizeMb" value="${esc(s.MinSizeMb)}" class="narrow">`)}
+        </div>`;
+}
+
+page("folders").bind = main => {
+    bindPickers(main);
+    main.querySelectorAll("[data-remove-folder]").forEach(b => b.onclick = () => edit(s => s.Folders.splice(+b.dataset.removeFolder, 1)));
+    main.querySelector("[data-act=addFolder]").onclick = async () => {
+        const paths = await pickOnServer({ title: "Zu überwachenden Ordner auf dem Server wählen", mode: "folder", start: app.settings.Folders.at(-1)?.Path ?? "" });
+        if (!paths) return;
+        const path = paths[0];
+        if (app.settings.Folders.some(f => f.Path.toLowerCase() === path.toLowerCase())) { toast("Der Ordner wird schon überwacht."); return; }
+        edit(s => s.Folders.push({ Id: uuid(), Path: path, Recursive: true }));
+    };
+};
+
+// ---------- Benutzer und Active Directory (Administrator) ----------
+
+async function loadUsers() {
+    try {
+        [app.users, app.ad] = await Promise.all([app.hub.invoke("GetUsers"), app.hub.invoke("GetDirectory")]);
+    } catch (e) { app.users = []; toast(errText(e), true); }
+    if (app.page === "users") renderShell();
+}
+
+function renderUsers() {
+    if (!app.users) return head("Benutzer") + `<div class="empty">Lade …</div>`;
+    const u = app.users.find(x => x.id === app.userSel);
+    const ad = u?.source === "ad";
+    const roles = [["Benutzer", "Benutzer"], ["Administrator", "Administrator"]];
+    const a = app.ad;
+    return head("Benutzer", `<button class="btn primary" data-act="newUser">${I.plus} Neuer Benutzer</button>`) + `
+        <div class="master">
+            <div class="card plist"><div class="list">${app.users.map(x => `
+                <button class="pitem ${x.id === app.userSel ? "active" : ""}" data-user="${x.id}"><b class="ellipsis">${esc(x.name)}</b>
+                    <span class="small muted">${esc(x.role)}${x.source === "ad" ? " (AD)" : ""} · seit ${new Date(x.created).toLocaleDateString("de-DE")}</span></button>`).join("")}</div></div>
+            <div class="col">
+                <form class="card form" id="userForm"><h2>${u ? "Benutzer bearbeiten" : "Neuer Benutzer"}</h2>
+                    ${field("Name", `<input type="text" id="uName" value="${esc(u?.name ?? "")}" ${u ? "disabled" : "required"} autocomplete="off">`)}
+                    ${field("Rolle", `<select id="uRole" ${ad ? "disabled" : ""}>${roles.map(([v, t]) => `<option ${v === (u?.role ?? "Benutzer") ? "selected" : ""}>${t}</option>`).join("")}</select>`,
+                        "Administratoren verwalten zusätzlich Benutzer, Werkzeuge und Server-Updates.")}
+                    ${field(ad ? "Passwort (verwaltet im AD)" : u ? "Neues Passwort (leer = unverändert)" : "Passwort (mind. 8 Zeichen)",
+                        `<input type="password" id="uPassword" autocomplete="new-password" ${ad ? "disabled" : u ? "" : "required"}>`)}
+                    ${ad ? `<div class="hint">Löschen meldet den AD-Benutzer ab; bei der nächsten Anmeldung wird er neu angelegt.</div>` : ""}
+                    <div class="row-btns"><button class="btn primary" type="submit">Speichern</button>
+                        ${u ? `<button class="btn danger" type="button" data-act="deleteUser">Löschen</button>` : ""}</div>
+                </form>
+                ${a ? `<form class="card form" id="adForm"><h2>Active Directory</h2>
+                    <div class="hint">Optional: Anmeldung mit Domänenkonten (LDAPS). Die Rolle kommt aus den Gruppen, auch verschachtelt. Lokale Benutzer funktionieren weiter.</div>
+                    <label class="check"><input type="checkbox" id="adEnabled" ${a.enabled ? "checked" : ""}><span>Anmeldung über Active Directory</span></label>
+                    <div class="grid g2">
+                        ${field("Domänencontroller", `<input type="text" id="adServer" value="${esc(a.server)}" placeholder="dc1.firma.local">`)}
+                        ${field("Port", `<input type="number" id="adPort" value="${esc(a.port)}" class="narrow">`)}
+                        ${field("Domäne", `<input type="text" id="adDomain" value="${esc(a.domain)}" placeholder="firma.local">`)}
+                        <div></div>
+                        ${field("Gruppe für Administratoren", `<input type="text" id="adAdminGroup" value="${esc(a.adminGroup)}" placeholder="z.B. AutoComp-Admins">`)}
+                        ${field("Gruppe für Benutzer", `<input type="text" id="adUserGroup" value="${esc(a.userGroup)}" placeholder="z.B. AutoComp-Benutzer">`)}
+                        ${field("Dienstkonto (Leserechte genügen)", `<input type="text" id="adBindUser" value="${esc(a.bindUser)}" placeholder="svc-autocomp" autocomplete="off">`)}
+                        ${field("Passwort des Dienstkontos", `<input type="password" id="adBindPassword" placeholder="leer = unverändert" autocomplete="new-password">`)}
+                    </div>
+                    <div class="hint">Wer in keiner der Gruppen ist, kommt nicht rein. Eine Gruppe darf leer bleiben.</div>
+                    ${field("Zertifikat des Domänencontrollers (SHA-256)", `<span class="mono-text" id="adFingerprint">${esc(a.fingerprint) || "– noch nicht bestätigt –"}</span>`)}
+                    <div class="row-btns"><button class="btn" type="button" data-act="testAd">Verbindung testen</button><button class="btn primary" type="submit">Speichern</button>
+                        <span class="small" id="adStatus"></span></div>
+                </form>` : ""}
+            </div>
+        </div>`;
+}
+
+const adConfig = () => ({
+    enabled: $("#adEnabled").checked, server: $("#adServer").value.trim(), port: parseInt($("#adPort").value) || 636,
+    domain: $("#adDomain").value.trim(), adminGroup: $("#adAdminGroup").value.trim(), userGroup: $("#adUserGroup").value.trim(),
+    bindUser: $("#adBindUser").value.trim(), bindPassword: $("#adBindPassword").value || null, fingerprint: app.ad.fingerprint,
+});
+
+/** Wie Protocol.DirectoryCertificateQuestion in den Apps. */
+const certQuestion = (seen, known) => (known ? "ACHTUNG: Das Zertifikat des Domänencontrollers hat sich geändert. Neu:" : "Der Domänencontroller meldet dieses Zertifikat:")
+    + `\n\n${seen}\n\nVergleichen auf dem Domänencontroller (PowerShell):\nGet-ChildItem Cert:\\LocalMachine\\My | ForEach-Object { $_.GetCertHashString('SHA256') }\n(dort ohne Doppelpunkte)\n\nStimmt es überein? Dann vertraut AutoComp ab jetzt genau diesem Zertifikat.`;
+
+async function testDirectory() {
+    $("#adStatus").textContent = "Teste Verbindung …";
+    let r;
+    try { r = await call("TestDirectory", adConfig()); } catch { $("#adStatus").textContent = ""; return false; }
+    if (!r.ok && r.fingerprint && r.fingerprint !== app.ad.fingerprint && confirm(certQuestion(r.fingerprint, app.ad.fingerprint))) {
+        app.ad.fingerprint = r.fingerprint;
+        $("#adFingerprint").textContent = r.fingerprint;
+        return testDirectory();
+    }
+    $("#adStatus").textContent = (r.ok ? "✓ " : "✗ ") + r.message;
+    return r.ok;
+}
+
+page("users").bind = main => {
+    main.querySelectorAll("[data-user]").forEach(b => b.onclick = () => { app.userSel = +b.dataset.user; renderShell(); });
+    const act = {
+        newUser: () => { app.userSel = null; renderShell(); $("#uName").focus(); },
+        deleteUser: async () => {
+            const u = app.users.find(x => x.id === app.userSel);
+            if (!u || !confirm(`Benutzer „${u.name}“ löschen?`)) return;
+            try { await call("DeleteUser", u.id); } catch { return; }
+            app.userSel = null;
+            loadUsers();
+        },
+        testAd: () => testDirectory(),
+    };
+    main.querySelectorAll("[data-act]").forEach(b => b.onclick = () => act[b.dataset.act]());
+    $("#userForm").onsubmit = async e => {
+        e.preventDefault();
+        const u = app.users.find(x => x.id === app.userSel);
+        const role = $("#uRole").value, pw = $("#uPassword").value, name = $("#uName").value.trim();
+        try { u ? await call("UpdateUser", u.id, pw || null, role) : await call("CreateUser", name, pw, role); } catch { return; }
+        toast("Gespeichert.");
+        await loadUsers();
+        app.userSel = app.users.find(x => x.name.toLowerCase() === (u?.name ?? name).toLowerCase())?.id ?? null;
+        renderShell();
+    };
+    const adForm = $("#adForm");
+    if (adForm) adForm.onsubmit = async e => {
+        e.preventDefault();
+        if ($("#adEnabled").checked && !await testDirectory()) return;
+        try { app.ad = await call("SaveDirectory", adConfig()); } catch { return; }
+        renderShell();
+        $("#adStatus").textContent = app.ad.enabled ? "✓ Gespeichert – Domänenbenutzer können sich jetzt anmelden." : "✓ Gespeichert – Active Directory ist aus.";
+    };
+};
+
+// ---------- Einstellungen ----------
+
+function renderSettings() {
+    const s = app.settings, admin = isAdmin(), ro = admin ? "" : "disabled";
+    const linux = isLinux();
+    return head("Einstellungen") + `
+        <div class="card form"><h2>Server</h2>
+            <div class="kv"><span class="muted">Rechner</span><span>${esc(app.server.machine)}</span>
+                <span class="muted">Version</span><span>${esc(app.server.version)}</span>
+                <span class="muted">Daten</span><span class="mono-text">${esc(app.dataPath)}</span>
+                <span class="muted">Angemeldet als</span><span>${esc(app.me.name)} (${esc(app.me.role)})</span></div>
+            ${admin ? `<div class="row-btns"><button class="btn" data-act="checkUpdate">${I.scan} Nach Server-Update suchen</button>
+                <button class="btn primary ${app.serverUpdate ? "" : "hidden"}" data-act="updateServer">Server auf ${esc(app.serverUpdate ?? "")} aktualisieren</button>
+                <span class="small muted" id="updateStatus"></span></div>` : ""}
+        </div>
+        <div class="card form"><h2>Werkzeuge auf dem Server</h2>
+            ${admin ? "" : `<div class="hint">Nur Administratoren können die Werkzeuge ändern.</div>`}
+            ${field("HandBrakeCLI", pathInput("HandBrakePath", s.HandBrakePath, "file", ro))}
+            ${field("ffmpeg", pathInput("FfmpegPath", s.FfmpegPath, "file", ro), "ffprobe muss im selben Ordner liegen.")}
+            ${linux ? `<div class="hint">Auf dem Linux-Server kommen HandBrakeCLI und ffmpeg aus den Systempaketen (sudo apt install handbrake-cli ffmpeg).</div>`
+                : admin ? `<div class="row-btns"><button class="btn" data-act="downloadTools">Aktuelle Versionen herunterladen</button>
+                    <span class="small muted" id="toolsStatus">${esc(app.toolsStatus ?? "")}</span></div>` : ""}
+        </div>`;
+}
+
+page("settings").bind = main => {
+    bindPickers(main);
+    const status = t => { const el = $("#updateStatus"); if (el) el.textContent = t; };
+    const act = {
+        checkUpdate: async () => {
+            status("Suche …");
+            try { app.serverUpdate = await call("CheckServerUpdate"); } catch { status(""); return; }
+            renderShell();
+            status(app.serverUpdate ? `Version ${app.serverUpdate} verfügbar.` : "Der Server ist aktuell.");
+        },
+        updateServer: async () => {
+            if (jobsOf(State.Running).length && !confirm("Auf dem Server läuft eine Komprimierung – sie wird abgebrochen. Trotzdem aktualisieren?")) return;
+            try { await call("UpdateServer"); } catch { return; }
+            app.serverUpdate = null;
+            renderShell();
+            status("Der Server wird aktualisiert und ist gleich wieder da.");
+        },
+        downloadTools: async b => {
+            b.disabled = true;
+            await saveSettings();
+            try { await call("DownloadTools"); } catch { /* Meldung kam schon, Fortschritt über ToolsProgress */ }
+            b.disabled = false;
+        },
+    };
+    main.querySelectorAll("[data-act]").forEach(b => b.onclick = () => act[b.dataset.act](b));
 };
 
 // ---------- Start ----------
