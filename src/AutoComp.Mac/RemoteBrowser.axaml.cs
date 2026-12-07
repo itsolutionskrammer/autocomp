@@ -51,12 +51,12 @@ public partial class RemoteBrowser : Window
         {
             var entries = await _con.Hub.InvokeAsync<List<DirEntry>>("ListDir", path);
             if (_mode == Mode.Folder) entries = entries.Where(e => e.IsDir).ToList();
-            if (_mode == Mode.File) entries = entries.Where(e => e.IsDir || e.Name.Equals(_fileName, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (_mode == Mode.File) entries = entries.Where(e => e.IsDir || ServerPath.IsProgram(e.Name, _fileName!)).ToList();
             _current = path;
             _loaded = true;
             PathBox.Text = path;
             List.ItemsSource = entries.Select(e => new Item(e)).ToList();
-            if (_mode != Mode.Files) Hint.Text = path.Length == 0 ? @"Laufwerke des Servers. Netzlaufwerke als UNC-Pfad eingeben (\\server\freigabe)." : "";
+            if (_mode != Mode.Files) Hint.Text = path.Length == 0 ? ServerPath.BrowserHint : "";
         }
         catch (Exception ex)
         {
@@ -74,14 +74,9 @@ public partial class RemoteBrowser : Window
         _ = Open(PathBox.Text?.Trim() ?? "");
     }
 
-    /// <summary>Server-Pfade sind Windows-Pfade – auf dem Mac versteht Path.GetDirectoryName keine Backslashes.</summary>
     void OnUp(object? sender, RoutedEventArgs e)
     {
-        if (_current.Length == 0) return;
-        var p = _current.TrimEnd('\\');
-        var i = p.LastIndexOf('\\');
-        var parent = i < 0 || p.StartsWith(@"\\") && p.Count(c => c == '\\') <= 3 ? "" : p[..i]; // Laufwerk/Freigabe → Laufwerksliste
-        _ = Open(parent.Length == 2 && parent[1] == ':' ? parent + "\\" : parent);
+        if (_current.Length > 0) _ = Open(ServerPath.Parent(_current));
     }
 
     void OnDoubleTapped(object? sender, TappedEventArgs e)

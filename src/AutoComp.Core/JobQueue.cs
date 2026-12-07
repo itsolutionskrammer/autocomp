@@ -146,9 +146,11 @@ public class JobQueue
     }
 
     /// <summary>Bereits vorhandene Dateien in den überwachten Ordnern einreihen (bereits getaggte werden übersprungen).</summary>
-    public Task ScanFolders() => Task.Run(async () =>
+    /// <param name="periodic">Regelmäßiger Scan (Linux, SMB): still, wenn nichts Neues da ist; Dateien mit Eintrag in der Liste
+    /// (auch fehlgeschlagene) bleiben unberührt – sonst würde eine kaputte Datei alle 15 Minuten neu versucht.</param>
+    public Task ScanFolders(bool periodic = false) => Task.Run(async () =>
     {
-        Log.Info(Log.Watcher, "Scan der überwachten Ordner gestartet");
+        if (!periodic) Log.Info(Log.Watcher, "Scan der überwachten Ordner gestartet");
         var sw = System.Diagnostics.Stopwatch.StartNew();
         int files = 0, known = 0, probed = 0;
         var added = new List<Job>();
@@ -161,6 +163,7 @@ public class JobQueue
                 files++;
                 if (profile.ParsedTag() is { } tag && KnownFiles.IsTagged(f, tag)) { known++; continue; }
                 if (new FileInfo(f).Length < _settings.MinSizeMb * 1024 * 1024) continue; // würde nur übersprungen
+                if (periodic) lock (_jobs) if (_jobs.Any(j => string.Equals(j.Input, f, StringComparison.OrdinalIgnoreCase))) continue;
                 if (AddFile(f, Scan) is { } job) added.Add(job);
             }
 
@@ -175,6 +178,7 @@ public class JobQueue
             Interlocked.Increment(ref probed);
             Remove(job); // bereits komprimiert: nicht in der Liste stehen lassen
         });
+        if (periodic && added.Count == probed) return;
         Log.Info(Log.Watcher, $"Scan beendet in {sw.Elapsed.TotalSeconds:0.0} s: {files} Videodateien, " +
             $"{known + probed} bereits komprimiert ({known} aus der Datenbank), {added.Count - probed} zu komprimieren");
     });

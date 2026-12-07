@@ -10,8 +10,7 @@ public static partial class HandBrakePreset
     public record Entry(string Name, string? Extension);
 
     /// <summary>Kopien der importierten Dateien – unabhängig vom Originalspeicherort, überleben Neuinstallation.</summary>
-    public static readonly string Dir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AutoComp", "presets");
+    public static string Dir => Path.Combine(Db.Dir, "presets");
 
     /// <summary>Alle Presets der Datei, auch aus Unterordnern ("Folder": true / "ChildrenArray").</summary>
     public static List<Entry> Parse(string json)

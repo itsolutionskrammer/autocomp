@@ -278,7 +278,7 @@ public partial class MainWindow
         catch (Exception) { names = []; } // z.B. Profil noch nicht gespeichert
         if (ProfileList.SelectedItem != p) return; // inzwischen anderes Profil gewählt
         PresetFileText.Text = names.Count > 0
-            ? $"Datei: {Path.GetFileName(p.PresetFile)} · {names.Count} Preset(s) – verwendet wird:"
+            ? $"Datei: {ServerPath.FileName(p.PresetFile)} · {names.Count} Preset(s) – verwendet wird:"
             : $"⚠ Preset-Datei fehlt auf dem Server oder ist ungültig: {p.PresetFile} – bitte neu importieren.";
         PresetBox.ItemsSource = names;
         PresetBox.SelectedItem = p.PresetName;
@@ -372,12 +372,12 @@ public partial class MainWindow
 
     // ---------- Einstellungen ----------
 
-    void OnPickHandBrake(object sender, RoutedEventArgs e) => PickExe("HandBrakeCLI.exe", S.HandBrakePath, p => S.HandBrakePath = p);
-    void OnPickFfmpeg(object sender, RoutedEventArgs e) => PickExe("ffmpeg.exe", S.FfmpegPath, p => S.FfmpegPath = p);
+    void OnPickHandBrake(object sender, RoutedEventArgs e) => PickExe("HandBrakeCLI", S.HandBrakePath, p => S.HandBrakePath = p);
+    void OnPickFfmpeg(object sender, RoutedEventArgs e) => PickExe("ffmpeg", S.FfmpegPath, p => S.FfmpegPath = p);
 
     void PickExe(string name, string current, Action<string> set)
     {
-        if (RemoteBrowser.Show(this, _con, RemoteBrowser.Mode.File, $"{name} auf dem Server auswählen", Path.GetDirectoryName(current), name) is not [var file]) return;
+        if (RemoteBrowser.Show(this, _con, RemoteBrowser.Mode.File, $"{name} auf dem Server auswählen", current.Length > 0 ? ServerPath.Parent(current) : null, name) is not [var file]) return;
         set(file);
         ToolsCard.DataContext = null; // Settings meldet keine Änderungen – neu binden
         ToolsCard.DataContext = S;

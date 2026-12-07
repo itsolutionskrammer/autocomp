@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+    systemctl daemon-reload || true
+fi
+# Nur bei „apt purge“: Daten (Benutzer, Einstellungen, Statistik) und Dienstkonto löschen.
+if [ "$1" = purge ]; then
+    rm -rf /var/lib/autocomp /var/cache/autocomp
+    deluser --quiet --system autocomp >/dev/null 2>&1 || true
+fi

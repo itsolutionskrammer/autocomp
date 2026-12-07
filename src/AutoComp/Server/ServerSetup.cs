@@ -14,7 +14,7 @@ namespace AutoComp.Server;
 /// </summary>
 public static class ServerSetup
 {
-    public const string ServiceName = "AutoComp", TaskName = "AutoComp Server", FirewallRule = "AutoComp Server";
+    public const string ServiceName = ServerHost.ServiceName, TaskName = "AutoComp Server", FirewallRule = "AutoComp Server";
 
     public static string CurrentAccount => $"{Environment.UserDomainName}\\{Environment.UserName}";
 

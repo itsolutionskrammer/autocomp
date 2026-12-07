@@ -1,0 +1,24 @@
+[Unit]
+Description=AutoComp-Server (komprimiert Videos)
+Documentation=https://github.com/itsolutionskrammer/autocomp
+Wants=network-online.target
+After=network-online.target remote-fs.target
+
+[Service]
+Type=notify
+User=autocomp
+Group=autocomp
+Environment=AUTOCOMP_DB=/var/lib/autocomp/autocomp.db
+Environment=LANG=de_DE.UTF-8
+StateDirectory=autocomp
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/autocomp
+ExecStart=/usr/lib/autocomp/AutoComp.Server
+# Läuft immer: nach Absturz, Update oder Fehler nach 10 s wieder starten.
+Restart=always
+RestartSec=10
+Nice=10
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

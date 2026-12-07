@@ -25,7 +25,7 @@ public class AutoCompHub(ServerState s) : Hub
     // ---------- Warteschlange ----------
 
     /// <summary>Server-Pfade (Dateien oder Ordner). Kehrt sofort zurück – große Ordner werden im Hintergrund eingereiht.</summary>
-    public void Add(string[] paths) => _ = Task.Run(() => { foreach (var p in paths) s.Queue.Add(p); });
+    public void Add(string[] paths) => _ = Task.Run(() => { foreach (var p in paths) s.Queue.Add(Mounts.ToLocal(p)); });
 
     public void Cancel(Guid id)
     {
@@ -85,9 +85,10 @@ public class AutoCompHub(ServerState s) : Hub
 
     // ---------- Dateiauswahl auf dem Server ----------
 
-    /// <summary>Leer = Laufwerke. Netzlaufwerke der Windows-Sitzung gibt es im Server nicht – dafür UNC-Pfade (\\server\freigabe).</summary>
+    /// <summary>Leer = Laufwerke (Linux: /). Netzlaufwerke der Windows-Sitzung gibt es im Server nicht – dafür UNC-Pfade (\\server\freigabe).</summary>
     public List<DirEntry> ListDir(string? path)
     {
+        if (string.IsNullOrWhiteSpace(path) && !OperatingSystem.IsWindows()) path = "/";
         if (string.IsNullOrWhiteSpace(path))
             return DriveInfo.GetDrives().Where(d => d.IsReady)
                 .Select(d => new DirEntry($"{d.Name.TrimEnd('\\')} {d.VolumeLabel}".Trim(), d.Name, true, -1)).ToList();
@@ -136,16 +137,16 @@ public class AutoCompHub(ServerState s) : Hub
     public async Task<string?> CheckServerUpdate()
     {
         RequireAdmin();
-        return (await s.CheckUpdate())?.TargetFullRelease.Version.ToString();
+        return await s.CheckUpdate();
     }
 
     public async Task UpdateServer()
     {
         RequireAdmin();
-        var u = await s.CheckUpdate() ?? throw new HubException("Der Server ist aktuell.");
+        if (await s.CheckUpdate() is null) throw new HubException("Der Server ist aktuell.");
         _ = Task.Run(async () => // Antwort geht noch raus, dann beendet sich der Server
         {
-            try { await s.ApplyUpdate(u); }
+            try { await s.ApplyUpdate(); }
             catch (Exception ex) { Log.Error(Log.Update, "Server-Update fehlgeschlagen: " + ex.Message); }
         });
     }

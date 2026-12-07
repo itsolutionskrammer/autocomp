@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.IO;
+using System.Text.Json;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Builder;
@@ -16,9 +17,10 @@ using Velopack.Sources;
 
 namespace AutoComp.Server;
 
-/// <summary><c>AutoComp.exe --server</c>: ohne Fenster, Kestrel (HTTPS) + SignalR, eine Warteschlange für alle Clients.</summary>
+/// <summary><c>AutoComp.exe --server</c> bzw. Debian-Dienst: ohne Fenster, Kestrel (HTTPS) + SignalR, eine Warteschlange für alle Clients.</summary>
 public static class ServerHost
 {
+    public const string ServiceName = "AutoComp";
     public static string Version => typeof(ServerHost).Assembly.GetName().Version?.ToString(3) ?? "?";
 
     /// <summary>Einstieg für <c>--server</c>; blockiert bis zum Ende.</summary>
@@ -33,7 +35,7 @@ public static class ServerHost
         Db.Open();
         Log.Init();
         Log.Info(Log.App, $"AutoComp-Server {Version} gestartet (Konto {Environment.UserDomainName}\\{Environment.UserName}, Port {Protocol.DefaultPort}"
-                               + (WindowsServiceHelpers.IsWindowsService() ? ", Windows-Dienst)" : ")"));
+                               + (WindowsServiceHelpers.IsWindowsService() ? ", Windows-Dienst)" : OperatingSystem.IsLinux() ? $", {Environment.OSVersion})" : ")"));
         try
         {
             var (app, state) = Build(Protocol.DefaultPort);
@@ -59,7 +61,8 @@ public static class ServerHost
         var cert = LoadOrCreateCertificate();
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
-        builder.Services.AddWindowsService(o => o.ServiceName = ServerSetup.ServiceName); // wirkt nur, wenn Windows uns als Dienst startet
+        builder.Services.AddWindowsService(o => o.ServiceName = ServiceName); // wirken nur, wenn Windows bzw. systemd uns als Dienst startet
+        builder.Services.AddSystemd();
         builder.WebHost.UseKestrelHttpsConfiguration();
         builder.WebHost.ConfigureKestrel(k => k.ListenAnyIP(port, l => l.UseHttps(cert)));
         builder.Services.AddSignalR(o =>
@@ -103,9 +106,10 @@ public static class ServerHost
     /// <summary>Selbstsigniert, beim ersten Start erzeugt. Clients pinnen den Fingerabdruck (SHA-256) – ein CA-Zertifikat braucht es im LAN nicht.</summary>
     static X509Certificate2 LoadOrCreateCertificate()
     {
-        var file = Path.Combine(Db.Dir, "server.pfx"); // DPAPI-geschützt: nur dieses Windows-Konto kann den Schlüssel lesen
+        // Windows: DPAPI – nur dieses Konto kann den Schlüssel lesen. Linux: Dateirechte 600 des Dienstbenutzers.
+        var file = Path.Combine(Db.Dir, "server.pfx");
         if (File.Exists(file))
-            try { return X509CertificateLoader.LoadPkcs12(ProtectedData.Unprotect(File.ReadAllBytes(file), null, DataProtectionScope.CurrentUser), null); }
+            try { return X509CertificateLoader.LoadPkcs12(Unprotect(File.ReadAllBytes(file)), null); }
             catch (CryptographicException ex)
             {
                 Log.Warn(Log.App, $"Server-Zertifikat unlesbar ({ex.Message}) – erzeuge ein neues. Clients müssen den neuen Fingerabdruck bestätigen.");
@@ -115,12 +119,15 @@ public static class ServerHost
         var req = new CertificateRequest($"CN=AutoComp-Server {Environment.MachineName}", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         using var cert = req.CreateSelfSigned(DateTimeOffset.Now.AddDays(-1), DateTimeOffset.Now.AddYears(30));
         var pfx = cert.Export(X509ContentType.Pfx);
-        File.WriteAllBytes(file, ProtectedData.Protect(pfx, null, DataProtectionScope.CurrentUser));
+        File.WriteAllBytes(file, Protect(pfx));
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         var loaded = X509CertificateLoader.LoadPkcs12(pfx, null);
         Log.Info(Log.App, "Server-Zertifikat erzeugt, Fingerabdruck " + Protocol.Fingerprint(loaded));
         return loaded;
     }
 
+    static byte[] Protect(byte[] b) => OperatingSystem.IsWindows() ? ProtectedData.Protect(b, null, DataProtectionScope.CurrentUser) : b;
+    static byte[] Unprotect(byte[] b) => OperatingSystem.IsWindows() ? ProtectedData.Unprotect(b, null, DataProtectionScope.CurrentUser) : b;
 }
 
 /// <summary>Gemeinsamer Zustand des Servers: Einstellungen, Warteschlange, Weitergabe von Ereignissen an alle Clients.</summary>
@@ -181,13 +188,23 @@ public sealed class ServerState
     {
         Queue.RestartWatchers();
         _ = Queue.ScanFolders(); // während der Server aus war, kann die Überwachung nichts bemerkt haben
-        if (!File.Exists(Settings.HandBrakePath) || !File.Exists(Settings.FfmpegPath))
+        if (OperatingSystem.IsWindows() && (!File.Exists(Settings.HandBrakePath) || !File.Exists(Settings.FfmpegPath)))
         {
             Log.Info(Log.Tools, "Werkzeuge fehlen – werden automatisch heruntergeladen");
             _ = DownloadTools().ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted); // Fehler ist schon protokolliert
         }
         _ = Gpu.Detect(Settings.FfmpegPath); // protokolliert, was die Grafikkarte kann
-        if (checkUpdates && _updates.IsInstalled) _ = UpdateLoop();
+        if (checkUpdates && CanUpdate) _ = UpdateLoop();
+        if (OperatingSystem.IsLinux()) _ = PeriodicScan();
+    }
+
+    /// <summary>Linux sieht neue Dateien auf SMB-Freigaben nicht (inotify meldet nur Änderungen dieses Rechners) – darum regelmäßig scannen.</summary>
+    async Task PeriodicScan()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(15));
+        while (await timer.WaitForNextTickAsync())
+            try { await Queue.ScanFolders(periodic: true); }
+            catch (Exception ex) { Log.Warn(Log.Watcher, "Regelmäßiger Scan fehlgeschlagen: " + ex.Message); }
     }
 
     // ---------- Einstellungen ----------
@@ -225,6 +242,8 @@ public sealed class ServerState
 
     public async Task DownloadTools()
     {
+        if (!OperatingSystem.IsWindows())
+            throw new InvalidOperationException("Auf Linux kommen HandBrakeCLI und ffmpeg aus den Systempaketen (sudo apt install handbrake-cli ffmpeg).");
         if (Interlocked.Exchange(ref _downloading, 1) == 1) throw new InvalidOperationException("Der Download läuft bereits.");
         try
         {
@@ -250,6 +269,15 @@ public sealed class ServerState
 
     // ---------- Updates ----------
 
+    /// <summary>Debian-Paket: lädt als root das offizielle Paket von GitHub und installiert es (sudoers erlaubt dem Dienst nur dieses Skript).</summary>
+    const string LinuxUpdater = "/usr/lib/autocomp/autocomp-update", DebAsset = "autocomp-server_amd64.deb";
+    static readonly HttpClient Http = new() { DefaultRequestHeaders = { { "User-Agent", "AutoComp" } } };
+    UpdateInfo? _pending; // Windows (Velopack)
+    string? _available;
+
+    /// <summary>Nur installierte Versionen (nicht in der Entwicklung).</summary>
+    bool CanUpdate => OperatingSystem.IsLinux() ? File.Exists(LinuxUpdater) : _updates.IsInstalled;
+
     /// <summary>Alle 6 h prüfen; installiert nur, wenn gerade nichts komprimiert wird.</summary>
     async Task UpdateLoop()
     {
@@ -258,11 +286,11 @@ public sealed class ServerState
         {
             try
             {
-                if (await _updates.CheckForUpdatesAsync() is { } u)
+                if (await CheckUpdate() is { } v)
                 {
                     if (Queue.Jobs.Any(j => j.State == JobState.Running))
-                        Log.Info(Log.Update, $"Update auf {u.TargetFullRelease.Version} verfügbar – wird installiert, sobald keine Komprimierung läuft");
-                    else await ApplyUpdate(u);
+                        Log.Info(Log.Update, $"Update auf {v} verfügbar – wird installiert, sobald keine Komprimierung läuft");
+                    else await ApplyUpdate();
                 }
             }
             catch (Exception ex) { Log.Warn(Log.Update, "Update-Prüfung fehlgeschlagen: " + ex.Message); }
@@ -271,22 +299,47 @@ public sealed class ServerState
     }
 
     /// <summary>Neuere Version oder null; null auch, wenn nicht installiert (Entwicklung).</summary>
-    public async Task<UpdateInfo?> CheckUpdate() => _updates.IsInstalled ? await _updates.CheckForUpdatesAsync() : null;
-
-    public async Task ApplyUpdate(UpdateInfo u)
+    public async Task<string?> CheckUpdate()
     {
-        var v = u.TargetFullRelease.Version.ToString();
+        if (!CanUpdate) return null;
+        if (!OperatingSystem.IsLinux())
+        {
+            _pending = await _updates.CheckForUpdatesAsync();
+            return _available = _pending?.TargetFullRelease.Version.ToString();
+        }
+        var api = Protocol.RepoUrl.Replace("https://github.com/", "https://api.github.com/repos/") + "/releases/latest";
+        using var doc = JsonDocument.Parse(await Http.GetStringAsync(api));
+        var tag = doc.RootElement.GetProperty("tag_name").GetString()!.TrimStart('v');
+        // Das Paket wird erst nach dem Windows-Teil hochgeladen – bis dahin gilt die Version als noch nicht da.
+        var hasDeb = doc.RootElement.GetProperty("assets").EnumerateArray().Any(a => a.GetProperty("name").GetString() == DebAsset);
+        return _available = hasDeb && System.Version.TryParse(tag, out var v) && v > System.Version.Parse(ServerHost.Version) ? tag : null;
+    }
+
+    /// <summary>Installiert das zuletzt mit <see cref="CheckUpdate"/> gefundene Update und startet den Server neu.</summary>
+    public async Task ApplyUpdate()
+    {
+        var v = _available ?? throw new InvalidOperationException("Der Server ist aktuell.");
         Log.Info(Log.Update, $"Lade Server-Update {v}");
-        await _updates.DownloadUpdatesAsync(u);
+        if (_pending is not null) await _updates.DownloadUpdatesAsync(_pending);
         Send(Protocol.ServerUpdating, v);
         foreach (var j in Queue.Jobs) j.Cts.Cancel();
         Log.Info(Log.Update, $"Installiere Version {v} und starte den Server neu");
         await Task.Delay(1000); // Abbruch protokollieren, Clients benachrichtigen
+        if (OperatingSystem.IsLinux())
+        {
+            // Das Skript lädt synchron und installiert losgelöst; die Paketinstallation startet den Dienst neu.
+            using var p = Process.Start(new ProcessStartInfo("sudo", ["-n", LinuxUpdater]) { UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true })!;
+            var err = p.StandardError.ReadToEndAsync();
+            await p.StandardOutput.ReadToEndAsync();
+            await p.WaitForExitAsync();
+            if (p.ExitCode != 0) throw new InvalidOperationException($"Update-Skript beendet mit Code {p.ExitCode}: {(await err).Trim()}");
+            return;
+        }
         // Beendet auch einen Client, der aus demselben Programmordner läuft (Host) – der wird mit aktualisiert.
-        if (!WindowsServiceHelpers.IsWindowsService()) { _updates.ApplyUpdatesAndRestart(u, ["--server"]); return; }
+        if (!WindowsServiceHelpers.IsWindowsService()) { _updates.ApplyUpdatesAndRestart(_pending!, ["--server"]); return; }
         // Dienst: Windows soll ihn neu starten, nicht Velopack (sonst liefe er als normaler Prozess außerhalb des Dienstes).
         // Ende ohne Abmeldung beim Dienst-Manager zählt als Absturz → die Wiederherstellung startet nach 30 s die neue Version.
-        _updates.WaitExitThenApplyUpdates(u, silent: true, restart: false);
+        _updates.WaitExitThenApplyUpdates(_pending!, silent: true, restart: false);
         Db.Close();
         Process.GetCurrentProcess().Kill();
     }

@@ -160,7 +160,7 @@ public static partial class Encoder
         var input = job.Input;
         var exe = p.Engine == Engine.HandBrake ? s.HandBrakePath : s.FfmpegPath;
         if (!File.Exists(exe)) throw new FileNotFoundException($"{p.Engine} nicht gefunden – Pfad in den Einstellungen prüfen.");
-        if (!File.Exists(s.FfprobePath)) throw new FileNotFoundException("ffprobe.exe nicht gefunden (muss neben ffmpeg.exe liegen).");
+        if (!File.Exists(s.FfprobePath)) throw new FileNotFoundException("ffprobe nicht gefunden (muss neben ffmpeg liegen).");
         if (UsesPresetFile(p) && !File.Exists(p.PresetFile))
             throw new FileNotFoundException($"HandBrake-Preset-Datei fehlt: {p.PresetFile} – im Profil „{p.Name}“ neu importieren.");
         Log.Info(Log.Encoder, $"Start mit Profil „{p.Name}“ ({p.Engine})", input);
@@ -239,7 +239,7 @@ public static partial class Encoder
             var overwrites = File.Exists(final);
             var recycle = s.DeleteOriginal && !replacesInput && OnFixedDrive(input);
             if (s.DeleteOriginal && !replacesInput && !recycle)
-                Log.Warn(Log.Encoder, "Original bleibt erhalten: Netz-/Wechsellaufwerk ohne Papierkorb.", input);
+                Log.Warn(Log.Encoder, OperatingSystem.IsWindows() ? "Original bleibt erhalten: Netz-/Wechsellaufwerk ohne Papierkorb." : "Original bleibt erhalten: Linux-Server ohne Papierkorb.", input);
 
             // Ab hier nichts mehr löschen: Ergebnis ist geprüft (Dauer), Original wird ggf. gleich ersetzt.
             keepTmp = true;
@@ -401,6 +401,7 @@ public static partial class Encoder
     static bool OnFixedDrive(string path)
     {
         // Netz- und Wechsellaufwerke haben keinen Papierkorb – dort würde "löschen" endgültig löschen.
+        if (!OperatingSystem.IsWindows()) return false; // Papierkorb nur über die Windows-Shell
         var root = Path.GetPathRoot(Path.GetFullPath(path));
         return root is { Length: > 0 } && !root.StartsWith(@"\\") && new DriveInfo(root).DriveType == DriveType.Fixed;
     }

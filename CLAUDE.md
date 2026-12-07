@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-AutoComp (C# / .NET 10) automatically compresses videos with HandBrakeCLI or ffmpeg. Since 2.0 it is **server/client**: one Windows PC runs a headless server (Kestrel + SignalR) that owns the queue, settings and data; any number of PCs control it through the WPF client, Macs (Apple Silicon) through an Avalonia client. UI text, log messages, and code comments are German.
+AutoComp (C# / .NET 10) automatically compresses videos with HandBrakeCLI or ffmpeg. Since 2.0 it is **server/client**: one PC (Debian since 2.4 via `.deb`, or Windows) runs a headless server (Kestrel + SignalR) that owns the queue, settings and data; any number of PCs control it through the WPF client, Macs (Apple Silicon) through an Avalonia client. UI text, log messages, and code comments are German.
 
 ## Commands
 
@@ -22,6 +22,8 @@ dotnet run --project src/AutoComp.Mac                           # Mac client (al
   - Then a `macos-latest` job publishes `AutoComp.Mac` for osx-arm64 and runs `vpk bundle` → `vpk pack --channel mac` → `vpk upload --merge` into the same release. The `mac` channel keeps its file names apart from Windows'. `vpk pack` for macOS only runs on macOS.
   - **Mac signing (no Apple developer account):** ad-hoc `codesign -s -`. `vpk pack` adds `UpdateMac`/`sq.version` *after* any earlier signing and breaks the seal (macOS then says "beschädigt"), so the workflow re-signs the `.app` inside the Portable zip after packing and re-zips it with `ditto` (keeps signature xattrs). When checking a downloaded zip on Windows, `._*` entries are those xattrs, not files.
   - `vpk` is a local dotnet tool (`dotnet tool restore`).
+  - A `linux` job (ubuntu) publishes `src/AutoComp.Server` for linux-x64 and runs `packaging/debian/build-deb.sh` → `autocomp-server_amd64.deb` (fixed name: `autocomp-update` downloads `releases/latest/download/autocomp-server_amd64.deb`). Files in `packaging/` must stay LF (`.gitattributes`).
+- **Shell tool gotcha:** the Bash tool collapses `\\` in heredocs/inline Python (C# strings with UNC paths got corrupted). Write files containing backslashes with the Write/Edit tools.
 - **Git on Windows PowerShell 5.1:** pass commit messages with `git commit -F <file>`. Inline here-strings containing double quotes break and the commit silently fails.
 
 ## Architecture
@@ -33,9 +35,11 @@ dotnet run --project src/AutoComp.Mac                           # Mac client (al
 - `--tray` (1.x autostart entry) → deletes the HKCU Run value and exits.
 - otherwise the client: `App.OnStartup` loads `ClientConfig`, shows `ConnectWindow` if there is no token, then `MainWindow(new ServerConnection(config))`. `--restart` waits for the old instance's mutex (used after logout/relogin).
 
-**Projects:** `AutoComp.Core` (net10.0, no UI): processing (`Db`, `Encoder`, `JobQueue`, `Log`, `Settings`, `Stats`, `Tools`, `Users`), `Protocol` and the client connection (`ServerConnection`, `ClientConfig`). `AutoComp` (WPF, net10.0-windows): server hosting (`Server/`), setup, Windows client. `AutoComp.Mac` (Avalonia): Mac client, same pages as the WPF client in its own XAML – a client change usually has to be made in both.
+**Projects:** `AutoComp.Core` (net10.0, no UI): processing (`Db`, `Encoder`, `JobQueue`, `Log`, `Settings`, `Stats`, `Tools`, `Users`), `Protocol`, `ServerPath` (server paths may be Windows or Linux) and the client connection (`ServerConnection`, `ClientConfig`). `AutoComp.Server` (net10.0, Exe): `ServerHost`, `AutoCompHub`, `Mounts`; standalone on Linux (`ServerMain`: `--add-admin NAME` or run), referenced as a library by the WPF exe (`ValidateExecutableReferencesMatchSelfContained=false`). `AutoComp` (WPF, net10.0-windows): Windows service setup (`Server/ServerSetup`, `Native`), Windows client. `AutoComp.Mac` (Avalonia): Mac client, same pages as the WPF client in its own XAML – a client change usually has to be made in both.
 
-**Server** (`src/AutoComp/Server/`):
+**Linux server (Debian package, `packaging/debian/`):** systemd unit `autocomp` (`Type=notify` via `AddSystemd`, user `autocomp`, `AUTOCOMP_DB=/var/lib/autocomp/autocomp.db`, `Restart=always`). Platform branches use `OperatingSystem.IsWindows()/IsLinux()`: certificate unencrypted with mode 600 instead of DPAPI; tools from apt (`/usr/bin/HandBrakeCLI`, `/usr/bin/ffmpeg`, no download); no recycle bin (originals kept); `ListDir("")` lists `/`; UNC paths from Windows clients are mapped to CIFS mounts via `/proc/mounts` (`Mounts`); a scan every 15 min (`ScanFolders(periodic: true)`) because inotify misses changes on SMB made by other machines. Updates: GitHub API `releases/latest` (only once the `.deb` asset exists) → `sudo -n /usr/lib/autocomp/autocomp-update` (sudoers allows only that script without args; it downloads the official package itself and installs it detached via `systemd-run`). Helpers: `autocomp-admin NAME`, `autocomp-freigabe //nas/x /mnt/x` (credentials file + fstab `x-systemd.automount`).
+
+**Server** (`src/AutoComp.Server/`):
 - `ServerHost.Build(port)` wires everything (also used by the integration test). `/api/info` (public), `/api/login` (name+password → token), `/hub` (token required: middleware checks header or `access_token` query).
 - `AuthFilter` (hub filter) re-validates the token on **every** call, stores the user in `Context.Items["user"]` and sets `Log.CurrentUser`; maps expected exceptions to `HubException` with the German message.
 - `ServerState`: shared `Settings` + `JobQueue`; forwards `JobAdded/JobRemoved`, `Job.PropertyChanged` (batched every 250 ms), `Log.Written`, `Stats.Changed`, pause, settings and tool progress to all clients (`Protocol.*` method names). `Send` must never throw (it runs inside `Log.Write`).

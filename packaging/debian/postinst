@@ -1,0 +1,29 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+    if ! getent passwd autocomp >/dev/null; then
+        adduser --quiet --system --group --home /var/lib/autocomp --no-create-home autocomp
+    fi
+    # Grafikkarte (/dev/dri) für Intel Quick Sync
+    for g in render video; do
+        if getent group "$g" >/dev/null; then adduser --quiet autocomp "$g" || true; fi
+    done
+
+    systemctl daemon-reload || true
+    systemctl enable autocomp.service >/dev/null 2>&1 || true
+    systemctl restart autocomp.service || true
+
+    if [ -z "$2" ]; then
+        cat <<'EOF'
+
+AutoComp-Server läuft (Dienst „autocomp“, Port 8765).
+Nächste Schritte:
+  sudo autocomp-freigabe //NAS/FREIGABE /mnt/videos   # SMB-Freigabe dauerhaft einbinden
+  sudo autocomp-admin NAME                            # ersten Administrator anlegen
+Dann im AutoComp-Client mit diesem Rechner verbinden.
+Protokoll: journalctl -u autocomp   ·   Status: systemctl status autocomp
+
+EOF
+    fi
+fi

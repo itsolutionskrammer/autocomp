@@ -1,4 +1,4 @@
-# Tag "v1.2.3" pushen → Tests, Build, Installer + Update-Pakete als GitHub-Release (Windows: Server + App, danach Mac-App).
+# Tag "v1.2.3" pushen → Tests, Build, Installer + Update-Pakete als GitHub-Release (Windows: Server + App, danach Mac-App und Debian-Server).
 name: Release
 on:
   push:
@@ -61,3 +61,20 @@ jobs:
           codesign --verify --deep --strict --verbose=2 app/AutoComp.app
           ditto -c -k --keepParent app/AutoComp.app "$zip" && rm -rf app
       - run: dotnet vpk upload github --repoUrl https://github.com/${{ github.repository }} --token ${{ secrets.GITHUB_TOKEN }} --channel mac -o releases --merge --publish --tag $GITHUB_REF_NAME --releaseName "AutoComp $VERSION"
+
+  # Server für Debian (amd64): autocomp-server_amd64.deb – fester Name, damit .../releases/latest/download/... immer die neueste ist.
+  linux:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - run: echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_ENV
+      - run: dotnet publish src/AutoComp.Server -c Release -r linux-x64 --self-contained -o publish -p:Version=$VERSION
+      - run: bash packaging/debian/build-deb.sh $VERSION publish
+      - run: dpkg-deb -I autocomp-server_amd64.deb && dpkg-deb -c autocomp-server_amd64.deb | grep -v '/usr/lib/autocomp/.*\.dll$'
+      - run: gh release upload $GITHUB_REF_NAME autocomp-server_amd64.deb --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

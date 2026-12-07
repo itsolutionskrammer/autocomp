@@ -1,0 +1,15 @@
+Package: autocomp-server
+Version: @VERSION@
+Architecture: amd64
+Maintainer: itsolutionskrammer <itsolutionskrammer@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: ffmpeg, handbrake-cli, sudo, curl, ca-certificates, cifs-utils, adduser, systemd, libssl3t64 | libssl3, libicu76 | libicu74 | libicu72
+Recommends: intel-media-va-driver-non-free | intel-media-va-driver, libvpl2, libmfx-gen1.2
+Section: video
+Priority: optional
+Homepage: https://github.com/itsolutionskrammer/autocomp
+Description: AutoComp-Server – komprimiert Videos automatisch
+ Überwacht Ordner (auch SMB-Freigaben) und komprimiert neue Videos mit
+ HandBrakeCLI oder ffmpeg, auf Wunsch mit Intel Quick Sync. Läuft als
+ systemd-Dienst "autocomp"; gesteuert wird er über die AutoComp-Apps
+ für Windows und Mac (Port 8765, HTTPS).

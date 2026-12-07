@@ -1,0 +1,49 @@
+#!/bin/bash
+# SMB-Freigabe (NAS/Windows) dauerhaft einbinden – lesbar und schreibbar für den AutoComp-Dienst.
+# Aufruf: sudo autocomp-freigabe //nas/videos /mnt/videos
+set -euo pipefail
+
+if [ $# -ne 2 ]; then echo "Aufruf: sudo autocomp-freigabe //SERVER/FREIGABE /mnt/ZIEL" >&2; exit 2; fi
+if [ "$(id -u)" -ne 0 ]; then echo "Bitte mit sudo ausführen." >&2; exit 1; fi
+SRC=${1%/}
+DST=${2%/}
+if [[ $SRC != //?*/?* ]]; then echo "Freigabe im Format //server/freigabe angeben." >&2; exit 2; fi
+if [[ $DST != /?* ]]; then echo "Ziel als absoluten Pfad angeben, z.B. /mnt/videos." >&2; exit 2; fi
+
+read -rp "Benutzer für $SRC: " SMB_USER
+read -rsp "Passwort: " SMB_PASS; echo
+read -rp "Domäne/Arbeitsgruppe (leer lassen, wenn keine): " SMB_DOMAIN
+
+# Zugangsdaten nur für root lesbar, nicht in /etc/fstab.
+NAME=$(printf '%s' "${SRC#//}" | tr -c 'A-Za-z0-9._-' '_')
+CRED=/etc/autocomp/$NAME.cred
+install -d -m 700 /etc/autocomp
+install -m 600 /dev/null "$CRED"
+{
+    echo "username=$SMB_USER"
+    echo "password=$SMB_PASS"
+    if [ -n "$SMB_DOMAIN" ]; then echo "domain=$SMB_DOMAIN"; fi
+} > "$CRED"
+
+# fstab: Leerzeichen als \040; vorhandenen Eintrag für dasselbe Ziel ersetzen.
+FS_SRC=${SRC// /\\040}
+FS_DST=${DST// /\\040}
+OPTS="credentials=$CRED,uid=autocomp,gid=autocomp,file_mode=0664,dir_mode=0775,iocharset=utf8,_netdev,nofail,x-systemd.automount"
+cp /etc/fstab /etc/fstab.vor-autocomp
+awk -v d="$FS_DST" '$2 != d' /etc/fstab.vor-autocomp > /etc/fstab
+echo "$FS_SRC $FS_DST cifs $OPTS 0 0" >> /etc/fstab
+
+mkdir -p "$DST"
+systemctl daemon-reload
+if mountpoint -q "$DST"; then umount "$DST" || true; fi
+if ! mount "$DST"; then
+    echo "Einbinden fehlgeschlagen – Freigabe, Benutzer und Passwort prüfen, dann erneut aufrufen." >&2
+    echo "(Eintrag steht in /etc/fstab, alte Fassung: /etc/fstab.vor-autocomp)" >&2
+    exit 1
+fi
+if runuser -u autocomp -- test -w "$DST"; then
+    echo "Eingebunden: $SRC → $DST (auch nach Neustart). Im AutoComp-Client Ordner unter $DST wählen."
+else
+    echo "Eingebunden, aber der Dienst kann in $DST nicht schreiben – Rechte des Benutzers $SMB_USER auf der Freigabe prüfen." >&2
+    exit 1
+fi

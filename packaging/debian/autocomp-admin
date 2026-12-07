@@ -1,0 +1,7 @@
+#!/bin/sh
+# Administrator für AutoComp anlegen (fragt das Passwort): sudo autocomp-admin NAME
+set -eu
+if [ $# -ne 1 ]; then echo "Aufruf: sudo autocomp-admin NAME" >&2; exit 2; fi
+if [ "$(id -u)" -ne 0 ]; then echo "Bitte mit sudo ausführen." >&2; exit 1; fi
+exec runuser -u autocomp -- env AUTOCOMP_DB=/var/lib/autocomp/autocomp.db LANG=de_DE.UTF-8 \
+    /usr/lib/autocomp/AutoComp.Server --add-admin "$1"

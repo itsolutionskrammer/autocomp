@@ -1,0 +1,16 @@
+#!/bin/sh
+# Vom AutoComp-Dienst per sudo aufgerufen („Server aktualisieren“ im Client oder automatisch alle 6 h):
+# lädt das Paket der neuesten Version von GitHub und installiert es.
+set -eu
+URL=https://github.com/itsolutionskrammer/autocomp/releases/latest/download/autocomp-server_amd64.deb
+DIR=/var/cache/autocomp
+DEB=$DIR/autocomp-server_amd64.deb
+
+mkdir -p "$DIR"
+curl -fsSL --retry 3 -o "$DEB.part" "$URL"
+mv "$DEB.part" "$DEB"
+
+# Losgelöst vom Dienst: die Paketinstallation startet ihn neu und würde dieses Skript sonst mit beenden.
+systemd-run --unit="autocomp-update-$(date +%s)" --no-block --collect \
+    env DEBIAN_FRONTEND=noninteractive \
+    apt-get install -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold "$DEB"

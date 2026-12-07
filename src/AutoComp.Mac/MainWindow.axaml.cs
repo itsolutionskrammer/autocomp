@@ -266,15 +266,13 @@ public partial class MainWindow : Window
         catch (Exception) { names = []; } // z.B. Profil noch nicht gespeichert
         if (ProfileList.SelectedItem != p) return; // inzwischen anderes Profil gewählt
         PresetFileText.Text = names.Count > 0
-            ? $"Datei: {WinFileName(p.PresetFile)} · {names.Count} Preset(s) – verwendet wird:"
+            ? $"Datei: {ServerPath.FileName(p.PresetFile)} · {names.Count} Preset(s) – verwendet wird:"
             : $"⚠ Preset-Datei fehlt auf dem Server oder ist ungültig: {p.PresetFile} – bitte neu importieren.";
         PresetBox.ItemsSource = names;
         PresetBox.SelectedItem = p.PresetName;
         PresetBox.IsVisible = names.Count > 0;
     }
 
-    /// <summary>Dateiname eines Windows-Pfads (Path.GetFileName trennt auf dem Mac nicht an \).</summary>
-    static string WinFileName(string path) => path[(path.LastIndexOfAny(['\\', '/']) + 1)..];
 
     async void OnImportPreset(object? sender, RoutedEventArgs e)
     {
@@ -364,12 +362,12 @@ public partial class MainWindow : Window
 
     // ---------- Einstellungen ----------
 
-    void OnPickHandBrake(object? sender, RoutedEventArgs e) => _ = PickExe("HandBrakeCLI.exe", S.HandBrakePath, HandBrakeBox);
-    void OnPickFfmpeg(object? sender, RoutedEventArgs e) => _ = PickExe("ffmpeg.exe", S.FfmpegPath, FfmpegBox);
+    void OnPickHandBrake(object? sender, RoutedEventArgs e) => _ = PickExe("HandBrakeCLI", S.HandBrakePath, HandBrakeBox);
+    void OnPickFfmpeg(object? sender, RoutedEventArgs e) => _ = PickExe("ffmpeg", S.FfmpegPath, FfmpegBox);
 
     async Task PickExe(string name, string current, TextBox box)
     {
-        var dir = current.Contains('\\') ? current[..current.LastIndexOf('\\')] : null;
+        var dir = current.Length > 0 ? ServerPath.Parent(current) : null;
         if (await RemoteBrowser.Show(this, _con, RemoteBrowser.Mode.File, $"{name} auf dem Server auswählen", dir, name) is not [var file]) return;
         box.Text = file;
         OnToolsEdited(box, new RoutedEventArgs());

@@ -1,0 +1,3 @@
+# AutoComp-Dienst darf nur das Update-Skript als root starten, ohne Argumente.
+# Das Skript lädt selbst das offizielle Paket von GitHub – der Dienst kann nichts anderes installieren lassen.
+autocomp ALL=(root) NOPASSWD: /usr/lib/autocomp/autocomp-update ""

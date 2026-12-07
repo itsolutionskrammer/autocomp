@@ -19,7 +19,7 @@ public partial class RemoteBrowser
     /// <summary>Gewählte Server-Pfade.</summary>
     public List<string> Result { get; } = [];
 
-    /// <param name="fileName">Bei <see cref="Mode.File"/>: nur Dateien mit genau diesem Namen (z.B. ffmpeg.exe).</param>
+    /// <param name="fileName">Bei <see cref="Mode.File"/>: nur dieses Programm (z.B. ffmpeg, mit oder ohne .exe).</param>
     RemoteBrowser(ServerConnection con, Mode mode, string title, string? start, string? fileName)
     {
         InitializeComponent();
@@ -45,11 +45,11 @@ public partial class RemoteBrowser
         {
             var entries = await _con.Hub.InvokeAsync<List<DirEntry>>(nameof(AutoCompHub.ListDir), path);
             if (_mode == Mode.Folder) entries = entries.Where(e => e.IsDir).ToList();
-            if (_mode == Mode.File) entries = entries.Where(e => e.IsDir || e.Name.Equals(_fileName, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (_mode == Mode.File) entries = entries.Where(e => e.IsDir || ServerPath.IsProgram(e.Name, _fileName!)).ToList();
             _current = path;
             PathBox.Text = path;
             List.ItemsSource = entries;
-            if (_mode != Mode.Files) Hint.Text = path.Length == 0 ? @"Laufwerke des Servers. Netzlaufwerke als UNC-Pfad eingeben (\\server\freigabe)." : "";
+            if (_mode != Mode.Files) Hint.Text = path.Length == 0 ? ServerPath.BrowserHint : "";
         }
         catch (Exception ex)
         {

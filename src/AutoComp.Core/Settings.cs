@@ -89,7 +89,7 @@ public class Settings
     /// <summary>Wird bei jeder inhaltlichen Änderung erhöht – optimistische Sperre gegen gleichzeitiges Bearbeiten.</summary>
     public int Revision { get; set; }
 
-    [JsonIgnore] public string FfprobePath => Path.Combine(Path.GetDirectoryName(FfmpegPath) ?? "", "ffprobe.exe");
+    [JsonIgnore] public string FfprobePath => Path.Combine(Path.GetDirectoryName(FfmpegPath) ?? "", OperatingSystem.IsWindows() ? "ffprobe.exe" : "ffprobe");
 
     /// <summary>Server: Hub-Aufrufe ersetzen Profile/Ordner, während Encoder und Scan sie lesen – beide Seiten sperren hierauf.</summary>
     [JsonIgnore] public object Sync { get; } = new();
@@ -246,6 +246,7 @@ public class Settings
             Name = "AVI/WMV → MP4 (HandBrake)", Extensions = "avi, wmv, mpg, mpeg", Engine = Engine.HandBrake,
             Args = "--preset \"Fast 1080p30\"", OutputExtension = "mp4",
         });
+        if (!OperatingSystem.IsWindows()) (s.HandBrakePath, s.FfmpegPath) = ("/usr/bin/HandBrakeCLI", "/usr/bin/ffmpeg"); // Debian-Pakete
         if (Tools.Find("HandBrakeCLI.exe") is { } hb) s.HandBrakePath = hb;
         if (Tools.Find("ffmpeg.exe") is { } ff) s.FfmpegPath = ff;
         return s;
