@@ -23,7 +23,7 @@ sudo autocomp-admin NAME                            # ersten Administrator anleg
 Danach in der App mit dem Debian-Rechner verbinden (Name oder IP) und Ordner unter `/mnt/...` wählen.
 - Der Dienst läuft immer: Start mit dem Rechner, Neustart nach Absturz oder Update (`systemctl status autocomp`, Protokoll: `journalctl -u autocomp` bzw. in der App).
 - Updates installiert der Server selbst (alle 6 h, wenn nichts läuft, oder in der App „Server aktualisieren“).
-- Neue Dateien auf Freigaben erkennt Linux nicht sofort: der Server scannt alle 15 Minuten. Drag & Drop von `\\nas\videos\…` aus der Windows-App wird auf die eingebundene Freigabe umgesetzt.
+- Neue Dateien auf Freigaben erkennt Linux nicht sofort: der Server scannt alle 5 Minuten. Drag & Drop von `\\nas\videos\…` aus der Windows-App wird auf die eingebundene Freigabe umgesetzt.
 - Originale werden auf dem Debian-Server nie gelöscht (kein Papierkorb).
 - Firewall (falls aktiv): Port 8765/TCP freigeben, z.B. `sudo ufw allow from 192.168.0.0/16 to any port 8765 proto tcp`.
 - Daten: `/var/lib/autocomp` (bleibt bei Updates; `sudo apt purge autocomp-server` löscht sie).

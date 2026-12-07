@@ -201,7 +201,7 @@ public sealed class ServerState
     /// <summary>Linux sieht neue Dateien auf SMB-Freigaben nicht (inotify meldet nur Änderungen dieses Rechners) – darum regelmäßig scannen.</summary>
     async Task PeriodicScan()
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(15));
+        using var timer = new PeriodicTimer(JobQueue.ScanInterval);
         while (await timer.WaitForNextTickAsync())
             try { await Queue.ScanFolders(periodic: true); }
             catch (Exception ex) { Log.Warn(Log.Watcher, "Regelmäßiger Scan fehlgeschlagen: " + ex.Message); }

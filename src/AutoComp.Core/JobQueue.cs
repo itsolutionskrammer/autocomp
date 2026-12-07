@@ -36,6 +36,9 @@ public class JobQueue
     string? _watchSignature;
     bool _paused;
 
+    /// <summary>Linux-Server: Abstand der regelmäßigen Scans (statt Ordnerüberwachung).</summary>
+    public static readonly TimeSpan ScanInterval = TimeSpan.FromMinutes(5);
+
     public JobQueue(Settings settings)
     {
         _settings = settings;
@@ -110,22 +113,28 @@ public class JobQueue
         Log.Detail(Log.Queue, $"{done.Count} erledigte Einträge aus der Liste entfernt");
     }
 
+    /// <summary>
+    /// Nur wenn sich Ordner geändert haben (wird bei jedem Speichern der Einstellungen aufgerufen).
+    /// Linux: keine Überwachung – inotify meldet auf SMB-Freigaben nur Änderungen dieses Rechners und müsste dafür beim Start
+    /// jeden Unterordner über das Netz einzeln anmelden (dauert bei großen Freigaben Minuten); dort scannt der Server regelmäßig.
+    /// </summary>
     public void RestartWatchers()
     {
+        var signature = string.Join("|", Folders().Select(f => $"{f.Path}:{f.Recursive}:{Directory.Exists(f.Path)}"));
+        if (signature == _watchSignature) return;
+        _watchSignature = signature;
+
         foreach (var w in _watchers) w.Dispose();
         _watchers.Clear();
-
-        var signature = string.Join("|", Folders().Select(f => $"{f.Path}:{f.Recursive}:{Directory.Exists(f.Path)}"));
-        var changed = signature != _watchSignature; // nur bei Änderung loggen – wird bei jedem Seitenwechsel aufgerufen
-        _watchSignature = signature;
 
         foreach (var folder in Folders())
         {
             if (!Directory.Exists(folder.Path))
             {
-                if (changed) Log.Warn(Log.Watcher, $"Ordner nicht gefunden, wird nicht überwacht: {folder.Path}");
+                Log.Warn(Log.Watcher, $"Ordner nicht gefunden, wird nicht überwacht: {folder.Path}");
                 continue;
             }
+            if (!OperatingSystem.IsWindows()) continue;
             var w = new FileSystemWatcher(folder.Path)
             {
                 IncludeSubdirectories = folder.Recursive,
@@ -134,20 +143,29 @@ public class JobQueue
             };
             w.Created += (_, e) => Add(e.FullPath, Watched);
             w.Renamed += (_, e) => Add(e.FullPath, Watched);
-            w.Error += (_, e) => Log.Error(Log.Watcher,
-                $"Überwachung von {folder.Path} gestört: {e.GetException().Message} – ggf. „Ordner jetzt scannen“ ausführen.");
+            w.Error += (_, e) =>
+            {
+                _watchSignature = null; // beim nächsten Speichern neu aufbauen
+                Log.Error(Log.Watcher, $"Überwachung von {folder.Path} gestört: {e.GetException().Message} – ggf. „Ordner jetzt scannen“ ausführen.");
+            };
             w.EnableRaisingEvents = true;
             _watchers.Add(w);
         }
-        if (changed)
-            Log.Info(Log.Watcher, _watchers.Count == 0
-                ? "Keine Ordner überwacht"
-                : "Überwache: " + string.Join(", ", _watchers.Select(w => w.Path + (w.IncludeSubdirectories ? " (mit Unterordnern)" : ""))));
+        if (!OperatingSystem.IsWindows())
+        {
+            var folders = Folders().Where(f => Directory.Exists(f.Path)).ToList();
+            Log.Info(Log.Watcher, folders.Count == 0 ? "Keine Ordner überwacht"
+                : $"Scanne alle {ScanInterval.TotalMinutes:0} Minuten: " + string.Join(", ", folders.Select(f => f.Path + (f.Recursive ? " (mit Unterordnern)" : ""))));
+            return;
+        }
+        Log.Info(Log.Watcher, _watchers.Count == 0
+            ? "Keine Ordner überwacht"
+            : "Überwache: " + string.Join(", ", _watchers.Select(w => w.Path + (w.IncludeSubdirectories ? " (mit Unterordnern)" : ""))));
     }
 
     /// <summary>Bereits vorhandene Dateien in den überwachten Ordnern einreihen (bereits getaggte werden übersprungen).</summary>
     /// <param name="periodic">Regelmäßiger Scan (Linux, SMB): still, wenn nichts Neues da ist; Dateien mit Eintrag in der Liste
-    /// (auch fehlgeschlagene) bleiben unberührt – sonst würde eine kaputte Datei alle 15 Minuten neu versucht.</param>
+    /// (auch fehlgeschlagene) bleiben unberührt – sonst würde eine kaputte Datei bei jedem Scan neu versucht.</param>
     public Task ScanFolders(bool periodic = false) => Task.Run(async () =>
     {
         if (!periodic) Log.Info(Log.Watcher, "Scan der überwachten Ordner gestartet");

@@ -205,12 +205,19 @@ public sealed class ServerConnection
     /// <summary>Speichert, falls geändert. Konflikt/Fehler → Meldung zurück, der aktuelle Server-Stand wird geladen.</summary>
     public async Task<string?> SaveSettings()
     {
-        var json = Settings.ToJson();
-        if (json == _serverJson || !IsConnected) return null;
+        // Nacheinander: ein zweites Speichern (z.B. schneller Seitenwechsel) schickte sonst noch die alte Revision
+        // und liefe in einen Konflikt mit dem eigenen ersten.
+        await _saving.WaitAsync();
         try
         {
-            Settings.Revision = await Hub.InvokeAsync<int>("SaveSettings", json);
-            _serverJson = Settings.ToJson();
+            var json = Settings.ToJson();
+            if (json == _serverJson || !IsConnected) return null;
+            var revision = await Hub.InvokeAsync<int>("SaveSettings", json);
+            Settings.Revision = revision;
+            // Gespeichert ist der gesendete Stand – Änderungen während des Wartens bleiben ungespeichert und gehen beim nächsten Mal mit.
+            var sent = Settings.FromJson(json);
+            sent.Revision = revision;
+            _serverJson = sent.ToJson();
             return null;
         }
         catch (HubException ex)
@@ -218,7 +225,10 @@ public sealed class ServerConnection
             ReplaceSettings((await Hub.InvokeAsync<StateDto>("GetState")).Settings);
             return Clean(ex);
         }
+        finally { _saving.Release(); }
     }
+
+    readonly SemaphoreSlim _saving = new(1, 1);
 
     /// <summary>„An unexpected error occurred invoking 'X' on the server. HubException: Text“ → „Text“.</summary>
     public static string Clean(Exception ex)
