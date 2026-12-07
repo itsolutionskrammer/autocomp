@@ -10,7 +10,7 @@ public static class Protocol
     public const int DefaultPort = 8765;
     public const string HubPath = "/hub";
     /// <summary>Updates (Velopack, GitHub Releases) für Server, Windows- und Mac-App.</summary>
-    public const string RepoUrl = "https://github.com/itsolutionskrammer/autocomp";
+    public const string RepoUrl = "https://github.com/lukask175/autocomp";
 
     /// <summary>Server → Client.</summary>
     public const string JobChanged = nameof(JobChanged), JobRemoved = nameof(JobRemoved), PausedChanged = nameof(PausedChanged),

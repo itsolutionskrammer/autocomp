@@ -1,6 +1,6 @@
 [Unit]
 Description=AutoComp-Server (komprimiert Videos)
-Documentation=https://github.com/itsolutionskrammer/autocomp
+Documentation=https://github.com/lukask175/autocomp
 Wants=network-online.target
 After=network-online.target remote-fs.target
 

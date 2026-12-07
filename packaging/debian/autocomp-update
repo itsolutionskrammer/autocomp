@@ -2,7 +2,7 @@
 # Vom AutoComp-Dienst per sudo aufgerufen („Server aktualisieren“ im Client oder automatisch alle 6 h):
 # lädt das Paket der neuesten Version von GitHub und installiert es.
 set -eu
-URL=https://github.com/itsolutionskrammer/autocomp/releases/latest/download/autocomp-server_amd64.deb
+URL=https://github.com/lukask175/autocomp/releases/latest/download/autocomp-server_amd64.deb
 DIR=/var/cache/autocomp
 DEB=$DIR/autocomp-server_amd64.deb
 
