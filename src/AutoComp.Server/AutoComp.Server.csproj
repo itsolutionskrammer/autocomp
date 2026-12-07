@@ -24,6 +24,11 @@
     <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 
+  <!-- Weboberfläche: in die DLL eingebettet, damit sie auch in AutoComp.exe (Windows-Server) ohne Zusatzdateien läuft -->
+  <ItemGroup>
+    <EmbeddedResource Include="wwwroot\*" LogicalName="web/%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="AutoComp.Tests" />
   </ItemGroup>

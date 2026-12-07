@@ -100,7 +100,26 @@ public static class ServerHost
             await next();
         });
         app.MapHub<AutoCompHub>(Protocol.HubPath);
+        app.MapGet("/{*file}", WebFile);
         return (app, state);
+    }
+
+    /// <summary>Weboberfläche (eingebettet aus wwwroot). Anmeldung macht die Seite selbst über /api/login, Daten kommen über den Hub.</summary>
+    static IResult WebFile(HttpContext ctx, string? file)
+    {
+        file = string.IsNullOrEmpty(file) ? "index.html" : file;
+        var stream = typeof(ServerHost).Assembly.GetManifestResourceStream("web/" + file);
+        if (stream is null) return Results.NotFound();
+        var type = Path.GetExtension(file) switch
+        {
+            ".html" => "text/html; charset=utf-8", ".css" => "text/css; charset=utf-8", ".js" => "text/javascript; charset=utf-8",
+            ".png" => "image/png", _ => "application/octet-stream"
+        };
+        var h = ctx.Response.Headers;
+        h.ContentSecurityPolicy = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' wss:; frame-ancestors 'none'";
+        h.XContentTypeOptions = "nosniff";
+        h.CacheControl = "no-cache"; // nach einem Update sofort die neue Version
+        return Results.Stream(stream, type);
     }
 
     /// <summary>Selbstsigniert, beim ersten Start erzeugt. Clients pinnen den Fingerabdruck (SHA-256) – ein CA-Zertifikat braucht es im LAN nicht.</summary>

@@ -22,6 +22,7 @@ sudo autocomp-freigabe //nas/videos /mnt/videos     # SMB-Freigabe dauerhaft ein
 sudo autocomp-admin NAME                            # ersten Administrator anlegen
 ```
 Danach in der App mit dem Debian-Rechner verbinden (Name oder IP) und Ordner unter `/mnt/...` wählen.
+- **Weboberfläche:** `https://<debian-rechner>:8765` im Browser (auch am Handy), Anmeldung mit denselben Benutzern wie in der App. Übersicht, Warteschlange (hinzufügen, abbrechen, pausieren), Statistik, Auslastung, Protokoll; Profile, Ordner, Benutzer und Einstellungen weiter in der App. Das Zertifikat ist selbstsigniert – der Browser warnt beim ersten Aufruf, einmal „Weiter zu …“ bestätigen.
 - Der Dienst läuft immer: Start mit dem Rechner, Neustart nach Absturz oder Update (`systemctl status autocomp`, Protokoll: `journalctl -u autocomp` bzw. in der App).
 - Updates installiert der Server selbst (alle 6 h, wenn nichts läuft, oder in der App „Server aktualisieren“).
 - Neue Dateien auf Freigaben erkennt Linux nicht sofort: der Server scannt alle 5 Minuten. Drag & Drop von `\\nas\videos\…` aus der Windows-App wird auf die eingebundene Freigabe umgesetzt.

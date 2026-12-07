@@ -63,4 +63,11 @@ public class LinuxServerTests
         Assert.True(ServerPath.IsProgram("ffmpeg", "ffmpeg"));
         Assert.False(ServerPath.IsProgram("ffprobe", "ffmpeg"));
     }
+
+    [Fact]
+    public void WebUi_IsEmbedded()
+    {
+        foreach (var f in new[] { "index.html", "app.js", "app.css", "signalr.min.js", "icon.png" })
+            Assert.NotNull(typeof(ServerHost).Assembly.GetManifestResourceStream("web/" + f));
+    }
 }
