@@ -17,7 +17,7 @@ public sealed class FakeDc : IDisposable
     {
         public string Sam = sam, Password = password, Domain = domain;
         public string[] MemberOf = memberOf; // schon „aufgelöst“ (alle Ebenen)
-        public bool Disabled;
+        public bool Disabled, Locked;
         public string Dn => $"CN={Sam},OU=Leute,DC=firma,DC=local";
     }
 
@@ -85,9 +85,12 @@ public sealed class FakeDc : IDisposable
                         var name = Encoding.UTF8.GetString(b.ReadOctetString());
                         var pw = Encoding.UTF8.GetString(b.ReadOctetString(new Asn1Tag(TagClass.ContextSpecific, 0)));
                         bound = Find(name);
-                        var ok = bound is not null && pw.Length > 0 && bound.Password == pw;
+                        var ok = bound is not null && pw.Length > 0 && bound.Password == pw && !bound.Locked;
                         if (!ok) bound = null;
-                        await Send(ssl, id, 1, ok ? 0 : 49);
+                        // wie AD: Grund als „data 52e“ (falsches Passwort) bzw. „data 775“ (gesperrt) in der Meldung
+                        await Send(ssl, id, 1, ok ? 0 : 49, message: Find(name) is { Locked: true }
+                            ? "80090308: LdapErr: DSID-0C09044E, comment: AcceptSecurityContext error, data 775, v4563"
+                            : "80090308: LdapErr: DSID-0C09044E, comment: AcceptSecurityContext error, data 52e, v4563");
                         break;
                     case 23: // Who am I
                         await Send(ssl, id, 24, 0, w => w.WriteOctetString(Encoding.UTF8.GetBytes($"u:{bound!.Domain}\\{bound.Sam}"), new Asn1Tag(TagClass.ContextSpecific, 11)));
@@ -177,7 +180,7 @@ public sealed class FakeDc : IDisposable
         return all;
     }
 
-    static async Task Send(Stream s, int id, int app, int code, Action<AsnWriter>? more = null)
+    static async Task Send(Stream s, int id, int app, int code, Action<AsnWriter>? more = null, string message = "Fehler")
     {
         var w = new AsnWriter(AsnEncodingRules.BER);
         using (w.PushSequence())
@@ -187,7 +190,7 @@ public sealed class FakeDc : IDisposable
             {
                 w.WriteEnumeratedValue((AsnEncodingRules)code); // beliebiges Enum genügt als Zahl
                 w.WriteOctetString([]);
-                w.WriteOctetString(Encoding.UTF8.GetBytes(code == 0 ? "" : "Fehler"));
+                w.WriteOctetString(Encoding.UTF8.GetBytes(code == 0 ? "" : message));
                 more?.Invoke(w);
             }
         }

@@ -62,11 +62,15 @@ public sealed class Ldap : IDisposable
         catch { tcp.Dispose(); throw; }
     }
 
-    /// <summary>Simple Bind. Falsches Passwort → false; andere Fehler werfen.</summary>
+    /// <summary>Begründung des Domänencontrollers zum letzten abgelehnten Bind (bei AD z.B. „… data 52e …“).</summary>
+    public string LastBindError { get; private set; } = "";
+
+    /// <summary>Simple Bind. Abgelehnt (Code 49) → false, Grund in <see cref="LastBindError"/>; andere Fehler werfen.</summary>
     public async Task<bool> Bind(string user, string password, CancellationToken ct)
     {
         // Leeres Passwort wäre bei AD eine anonyme Anmeldung, die „gelingt“ – nie zulassen.
-        if (password.Length == 0) return false;
+        LastBindError = "";
+        if (password.Length == 0) { LastBindError = "kein Passwort"; return false; }
         var w = new AsnWriter(AsnEncodingRules.BER);
         using (w.PushSequence(BindRequest))
         {
@@ -77,12 +81,10 @@ public sealed class Ldap : IDisposable
         var (tag, op) = (await Exchange(w, ct)).Single();
         if (tag != BindResponse) throw new LdapException(-1, "Unerwartete Antwort des Domänencontrollers.");
         var (code, message) = Result(op);
-        return code switch
-        {
-            0 => true,
-            InvalidCredentials => false,
-            _ => throw new LdapException(code, $"Domänencontroller: {message} ({code})"),
-        };
+        if (code == 0) return true;
+        if (code != InvalidCredentials) throw new LdapException(code, $"Domänencontroller: {message} ({code})");
+        LastBindError = message;
+        return false;
     }
 
     /// <summary>„Who am I?“ (RFC 4532): wer ist an diese Verbindung gebunden – bei AD „u:DOMÄNE\name“.</summary>

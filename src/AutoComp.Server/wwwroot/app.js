@@ -264,8 +264,8 @@ function renderHome() {
         : `<div class="card current"><div class="grow"><div class="file">${app.paused ? "Warteschlange pausiert" : "Gerade nichts zu tun"}</div>
             <div class="small muted">${app.paused ? "Neue Dateien werden eingereiht, aber erst nach dem Fortsetzen komprimiert." : `Überwacht ${app.settings?.Folders?.length ?? 0} Ordner – neue Videos werden automatisch komprimiert.`}</div></div>
             <button class="btn primary" data-act="${app.paused ? "resume" : "add"}">${app.paused ? I.play + " Fortsetzen" : I.plus + " Dateien hinzufügen"}</button></div>`;
-    const recent = (app.stats?.recent ?? []).slice(0, 6);
-    return head("Übersicht", statusPill) + current + `
+    const recent = (app.stats?.recent ?? []).slice(0, 8);
+    return head("Übersicht", statusPill) + `<div class="split"><div class="col">` + current + `
         <div class="grid g4">
             ${kpi("Warteschlange", waiting.length, waiting.length === 1 ? "Datei wartet" : "Dateien warten")}
             ${kpi("Gespart (30 Tage)", t ? size(t.saved) : "–", t ? `${t.done} Dateien · ${t.before ? nf0.format(100 - 100 * t.after / t.before) : 0} % kleiner` : "")}
@@ -276,9 +276,9 @@ function renderHome() {
             <div class="card"><div class="card-head"><h2>Prozessor – letzte Stunde</h2></div>${chart(app.metrics?.samples?.map(s => s.cpu) ?? [], 100, "small")}</div>
             <div class="card"><div class="card-head"><h2>Netzwerk – letzte Stunde</h2><div class="legend"><span><i></i>empfangen</span><span><i class="out"></i>gesendet</span></div></div>
                 ${netChart("small")}</div>
-        </div>
-        <div class="card"><div class="card-head"><h2>Zuletzt fertig</h2><a class="small" style="margin-left:auto" href="#/stats">Statistik →</a></div>
-            ${recent.length ? `<div class="list">${recent.map(recentRow).join("")}</div>` : `<div class="empty">Noch nichts komprimiert.</div>`}</div>`;
+        </div></div>
+        <div class="col aside"><div class="card"><div class="card-head"><h2>Zuletzt fertig</h2><a class="small" style="margin-left:auto" href="#/stats">Statistik →</a></div>
+            ${recent.length ? `<div class="list">${recent.map(recentRow).join("")}</div>` : `<div class="empty">Noch nichts komprimiert.</div>`}</div></div></div>`;
 }
 
 const kpi = (label, value, sub) => `<div class="card kpi"><div class="label">${label}</div><div class="value mono">${esc(value)}</div><div class="sub">${sub}</div></div>`;
@@ -312,7 +312,7 @@ function renderQueue() {
     return head("Warteschlange", actions) + `
         <div class="filters chips">${Object.entries(filters).map(([k, [t, f]]) =>
             `<button class="chip ${app.queueFilter === k ? "active" : ""}" data-filter="${k}">${t} <span class="muted">${all.filter(f).length}</span></button>`).join("")}</div>
-        <div class="card">${list.length ? `<div class="list">${list.map(jobRow).join("")}</div>`
+        <div class="card">${list.length ? `<div class="list multi">${list.map(jobRow).join("")}</div>`
             : `<div class="empty">${all.length ? "Nichts in dieser Ansicht." : "Die Warteschlange ist leer."}</div>`}</div>`;
 }
 
@@ -414,15 +414,15 @@ function renderStats() {
             ${kpi("Rechenzeit", t.seconds ? duration(t.seconds) : "–", t.done ? `Ø ${duration(t.seconds / Math.max(1, t.done + t.discarded))} pro Datei` : "")}
             ${kpi("Verworfen / Fehler", `${t.discarded} / ${t.failed}`, `${t.canceled} abgebrochen`)}
         </div>
-        <div class="grid g2">
+        <div class="split"><div class="col"><div class="grid g2">
             <div class="card"><h2>Gespart pro Monat</h2>${months.length ? `<div class="months">${months.map(m => `
                 <div class="m" title="${esc(m.name)}: ${size(m.before - m.after)} gespart, ${m.files} Dateien"><i style="height:${Math.max(1, 100 * (m.before - m.after) / maxSaved)}%"></i><span>${monthName(m.name)}</span></div>`).join("")}</div>` : `<div class="empty">Keine Daten.</div>`}</div>
             <div class="card"><h2>Nach Profil</h2>${s.byProfile.length ? `<div class="table-wrap"><table>
                 <tr><th>Profil</th><th class="num">Dateien</th><th class="num">Gespart</th><th class="num">Größe danach</th></tr>
                 ${s.byProfile.map(p => `<tr><td>${esc(p.name)}</td><td class="num">${p.files}</td><td class="num">${size(p.before - p.after)}</td><td class="num">${p.before ? nf0.format(100 * p.after / p.before) + " %" : "–"}</td></tr>`).join("")}
                 </table></div>` : `<div class="empty">Keine Daten.</div>`}</div>
-        </div>
-        <div class="card"><h2>Verlauf</h2>${s.recent.length ? `<div class="list">${s.recent.slice(0, 100).map(recentRow).join("")}</div>` : `<div class="empty">Keine Daten.</div>`}</div>`;
+        </div></div>
+        <div class="col aside"><div class="card"><h2>Verlauf</h2>${s.recent.length ? `<div class="list">${s.recent.slice(0, 100).map(recentRow).join("")}</div>` : `<div class="empty">Keine Daten.</div>`}</div></div></div>`;
 }
 Pages[2].bind = main => main.querySelectorAll("[data-range]").forEach(b => b.onclick = () => { app.statsRange = b.dataset.range; renderShell(); loadStats(); });
 
@@ -461,7 +461,7 @@ function renderLoad() {
     const hasTemp = s.some(x => x.temp != null);
     const card = (title, now, sub, body) => `<div class="card"><div class="card-head"><h2>${title}</h2><span class="now mono">${now}</span></div><div class="small muted">${sub}</div>${body}</div>`;
     return head("Auslastung", `<span class="small muted">${esc(app.server.machine)} · letzte Stunde, alle 5 s · ${m.cores} Kerne${s.length < 2 ? " · sammelt erste Werte …" : ""}</span>`) + `
-        <div class="grid g2">
+        <div class="grid g2 charts">
             ${card("Prozessor", last ? nf0.format(last.cpu) + " %" : "–", "0 – 100 %", chart(s.map(x => x.cpu), 100))}
             ${card("Arbeitsspeicher", last ? nf0.format(last.memory) + " %" : "–", last ? `${size(m.memoryTotal * last.memory / 100)} von ${size(m.memoryTotal)} belegt` : "", chart(s.map(x => x.memory), 100))}
             ${card("Netzwerk", last ? `↓ ${rate(last.netIn)} ↑ ${rate(last.netOut)}` : "–",

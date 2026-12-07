@@ -99,12 +99,19 @@ public static class ActiveDirectory
         try
         {
             using var ldap = await Connect(config.Server, config.Port, config.Fingerprint, cts.Token);
-            if (!await ldap.Bind(Principal(name, config.Domain), password, cts.Token)) return null;
+            if (!await ldap.Bind(Principal(name, config.Domain), password, cts.Token))
+            {
+                Log.Warn(Log.Users, $"AD-Anmeldung {name} abgelehnt: {BindError(ldap.LastBindError)}");
+                return null;
+            }
             // Wer hat sich wirklich angemeldet? Der eingegebene Name kann auch „ANDERE\name“ oder ein UPN sein –
             // Gruppen gelten nur für Konten der Domäne des Dienstkontos.
             var me = Account(await ldap.WhoAmI(cts.Token));
             if (!await ldap.Bind(Principal(config.BindUser, config.Domain), config.BindPassword ?? "", cts.Token))
+            {
+                Log.Warn(Log.Users, $"AD-Dienstkonto {Principal(config.BindUser, config.Domain)}: {BindError(ldap.LastBindError)}");
                 throw new InvalidOperationException("Das AD-Dienstkonto von AutoComp kann sich nicht anmelden – bitte einen Administrator informieren.");
+            }
             var service = Account(await ldap.WhoAmI(cts.Token));
             if (!me.Domain.Equals(service.Domain, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException($"Nur Konten der Domäne {service.Domain} können sich anmelden.");
@@ -153,8 +160,9 @@ public static class ActiveDirectory
         var ldap = await Connect(config.Server, config.Port, config.Fingerprint, ct);
         try
         {
-            if (!await ldap.Bind(Principal(config.BindUser, config.Domain), config.BindPassword ?? "", ct))
-                throw new InvalidOperationException("Dienstkonto: Name oder Passwort falsch.");
+            var principal = Principal(config.BindUser, config.Domain);
+            if (!await ldap.Bind(principal, config.BindPassword ?? "", ct))
+                throw new InvalidOperationException($"Dienstkonto „{principal}“: {BindError(ldap.LastBindError)}");
             return ldap;
         }
         catch { ldap.Dispose(); throw; }
@@ -202,6 +210,30 @@ public static class ActiveDirectory
     /// <summary>„lukas“ → „lukas@firma.local“; „FIRMA\lukas“ und „lukas@…“ bleiben, wie sie sind (AD versteht beide).</summary>
     public static string Principal(string name, string domain) =>
         name.Contains('@') || name.Contains('\\') ? name : $"{name}@{domain}";
+
+    /// <summary>
+    /// Grund eines abgelehnten Binds auf Deutsch. AD hängt ihn als „data 52e“ o.ä. an die Meldung
+    /// (Win32-Fehlercodes, siehe „LDAP error 49 data codes“).
+    /// </summary>
+    public static string BindError(string diagnostic)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(diagnostic, @"data ([0-9a-fA-F]+)");
+        return (m.Success ? m.Groups[1].Value.ToLowerInvariant() : "") switch
+        {
+            "525" => "Konto nicht gefunden – Name und Domäne prüfen (Name ohne Domäne, Domäne als DNS-Name wie firma.local, oder DOMÄNE\\name).",
+            "52e" => "Name oder Passwort falsch (Domäne als DNS-Name wie firma.local, oder DOMÄNE\\name versuchen).",
+            "530" => "Anmeldung zu dieser Uhrzeit nicht erlaubt (Anmeldezeiten des Kontos).",
+            "531" => "Anmeldung von diesem Rechner nicht erlaubt (Konto auf bestimmte Arbeitsstationen beschränkt).",
+            "532" => "Passwort abgelaufen.",
+            "533" => "Konto deaktiviert.",
+            "568" => "Zu viele Gruppenmitgliedschaften (Token zu groß).",
+            "701" => "Konto abgelaufen.",
+            "773" => "Passwort muss bei der nächsten Anmeldung geändert werden – einmal an einem PC anmelden und ändern.",
+            "775" => "Konto gesperrt (zu viele Fehlversuche).",
+            _ when diagnostic == "kein Passwort" => "Kein Passwort angegeben.",
+            _ => "Name oder Passwort falsch" + (diagnostic.Length > 0 ? $" ({diagnostic.Trim()})." : "."),
+        };
+    }
 
     /// <summary>„firma.local“ → „DC=firma,DC=local“.</summary>
     public static string BaseDn(string domain) => string.Join(",", domain.Split('.', StringSplitOptions.RemoveEmptyEntries).Select(p => "DC=" + p));

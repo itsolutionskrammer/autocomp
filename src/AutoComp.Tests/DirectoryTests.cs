@@ -34,7 +34,12 @@ public class DirectoryTests
             config = config with { Fingerprint = dc.Fingerprint };
             Assert.True((await ActiveDirectory.Test(config)).Ok, (await ActiveDirectory.Test(config)).Message);
             Assert.False((await ActiveDirectory.Test(config with { AdminGroup = "Gibtsnicht" })).Ok);
-            Assert.False((await ActiveDirectory.Test(config with { BindPassword = "falsch" })).Ok);
+            var wrong = await ActiveDirectory.Test(config with { BindPassword = "falsch" });
+            Assert.False(wrong.Ok);
+            Assert.StartsWith("Dienstkonto „svc@firma.local“: Name oder Passwort falsch (Domäne als DNS-Name", wrong.Message);
+            dc.Users["svc"].Locked = true;
+            Assert.Equal("Dienstkonto „svc@firma.local“: Konto gesperrt (zu viele Fehlversuche).", (await ActiveDirectory.Test(config)).Message);
+            dc.Users["svc"].Locked = false;
             Assert.Null((await ActiveDirectory.Save(config)).BindPassword); // Passwort geht nie zurück an Clients
             Assert.Equal("svcpass", ActiveDirectory.Load().BindPassword);
             await ActiveDirectory.Save(config with { BindPassword = null }); // leer = gespeichertes behalten
@@ -97,5 +102,9 @@ public class DirectoryTests
         Assert.Equal(@"FIRMA\lukas", ActiveDirectory.Principal(@"FIRMA\lukas", "firma.local"));
         Assert.Equal(("FIRMA", "lukas"), ActiveDirectory.Account(@"u:FIRMA\lukas"));
         Assert.Throws<InvalidOperationException>(() => ActiveDirectory.Account("dn:CN=x"));
+        Assert.StartsWith("Passwort muss", ActiveDirectory.BindError("80090308: LdapErr: DSID-0C0903C5, comment: AcceptSecurityContext error, data 773, v4563"));
+        Assert.StartsWith("Konto nicht gefunden", ActiveDirectory.BindError("… data 525, v4563"));
+        Assert.Equal("Name oder Passwort falsch (seltsam).", ActiveDirectory.BindError("seltsam"));
+        Assert.Equal("Kein Passwort angegeben.", ActiveDirectory.BindError("kein Passwort"));
     }
 }
